@@ -1,13 +1,24 @@
 export type YouTubePrivacyStatus = 'private' | 'unlisted' | 'public';
 
-const YOUTUBE_UPLOAD_SCOPE = 'https://www.googleapis.com/auth/youtube.upload';
-const GOOGLE_OAUTH_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
-const YT_TOKEN_STORAGE_KEY = 'shiva_freq_yt_token_data';
-const YT_OAUTH_STATE_KEY = 'shiva_freq_yt_oauth_state';
+const DEVICE_ID_KEY = 'shiva_device_id';
+const YT_REFRESH_TOKEN_KEY = 'yt_refresh_token';
+const YT_ACCESS_TOKEN_KEY = 'yt_access_token';
+const YT_EXPIRES_AT_KEY = 'yt_expires_at';
+const YT_CHANNEL_TITLE_KEY = 'yt_channel_title';
 
-export interface ParsedOAuthHashResult {
-  accessToken?: string;
-  expiresInSec?: number;
+export interface YouTubeCredentials {
+  accessToken: string | null;
+  refreshToken: string | null;
+  expiresAt: number;
+  channelTitle: string | null;
+}
+
+export interface YouTubeStatusResponse {
+  connected: boolean;
+  refresh_token?: string;
+  access_token?: string;
+  expires_at?: number;
+  channelTitle?: string;
   error?: string;
 }
 
@@ -20,151 +31,163 @@ export function isInsideIframe(): boolean {
   }
 }
 
-export function clearStoredYouTubeToken(): void {
+export function getOrCreateShivaDeviceId(): string {
   try {
-    localStorage.removeItem(YT_TOKEN_STORAGE_KEY);
+    const existing = localStorage.getItem(DEVICE_ID_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{8,128}$/.test(existing)) {
+      return existing;
+    }
   } catch {
     // Ignore storage errors
   }
-}
 
-export function storeYouTubeToken(accessToken: string, expiresInSec = 3600): void {
-  const safeExpires = Number.isFinite(expiresInSec) && expiresInSec > 0 ? expiresInSec : 3600;
-  try {
-    localStorage.setItem(
-      YT_TOKEN_STORAGE_KEY,
-      JSON.stringify({
-        accessToken,
-        expiresAt: Date.now() + safeExpires * 1000,
-      })
-    );
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-export function loadStoredYouTubeToken(): string | null {
-  try {
-    const raw = localStorage.getItem(YT_TOKEN_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { accessToken?: string; expiresAt?: number };
-    if (!parsed?.accessToken || typeof parsed.expiresAt !== 'number') {
-      clearStoredYouTubeToken();
-      return null;
-    }
-    // Require at least 60 seconds remaining before expiry
-    if (parsed.expiresAt <= Date.now() + 60_000) {
-      clearStoredYouTubeToken();
-      return null;
-    }
-    return parsed.accessToken;
-  } catch {
-    return null;
-  }
-}
-
-export function buildGoogleOAuthRedirectUrl(clientId: string): string {
-  const trimmedId = clientId.trim();
-  if (!trimmedId) {
-    throw new Error('Google Cloud OAuth 2.0 Client ID is required. Paste your Client ID above first.');
-  }
-
-  const state =
+  const generated =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      ? crypto.randomUUID().replace(/[^a-zA-Z0-9_-]/g, '')
+      : `shiva_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
 
   try {
-    sessionStorage.setItem(YT_OAUTH_STATE_KEY, state);
-    localStorage.setItem(YT_OAUTH_STATE_KEY, state);
+    localStorage.setItem(DEVICE_ID_KEY, generated);
   } catch {
     // Ignore storage errors
   }
 
-  const params = new URLSearchParams({
-    client_id: trimmedId,
-    redirect_uri: window.location.origin,
-    response_type: 'token',
-    scope: YOUTUBE_UPLOAD_SCOPE,
-    include_granted_scopes: 'true',
-    prompt: 'consent',
-    state,
+  return generated;
+}
+
+export function getSavedYouTubeCredentials(): YouTubeCredentials {
+  try {
+    const accessToken = localStorage.getItem(YT_ACCESS_TOKEN_KEY) || null;
+    const refreshToken = localStorage.getItem(YT_REFRESH_TOKEN_KEY) || null;
+    const expiresRaw = localStorage.getItem(YT_EXPIRES_AT_KEY);
+    const expiresAt = expiresRaw ? Number.parseInt(expiresRaw, 10) : 0;
+    const channelTitle = localStorage.getItem(YT_CHANNEL_TITLE_KEY) || null;
+    return {
+      accessToken,
+      refreshToken,
+      expiresAt: Number.isFinite(expiresAt) ? expiresAt : 0,
+      channelTitle,
+    };
+  } catch {
+    return {
+      accessToken: null,
+      refreshToken: null,
+      expiresAt: 0,
+      channelTitle: null,
+    };
+  }
+}
+
+export function saveYouTubeCredentials(creds: {
+  refreshToken?: string | null;
+  accessToken: string;
+  expiresAt: number;
+  channelTitle?: string | null;
+}): void {
+  try {
+    localStorage.setItem(YT_ACCESS_TOKEN_KEY, creds.accessToken);
+    localStorage.setItem(YT_EXPIRES_AT_KEY, String(creds.expiresAt));
+    if (creds.refreshToken && creds.refreshToken.trim()) {
+      localStorage.setItem(YT_REFRESH_TOKEN_KEY, creds.refreshToken.trim());
+    }
+    if (creds.channelTitle && creds.channelTitle.trim()) {
+      localStorage.setItem(YT_CHANNEL_TITLE_KEY, creds.channelTitle.trim());
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearYouTubeCredentials(): void {
+  try {
+    localStorage.removeItem(YT_REFRESH_TOKEN_KEY);
+    localStorage.removeItem(YT_ACCESS_TOKEN_KEY);
+    localStorage.removeItem(YT_EXPIRES_AT_KEY);
+    localStorage.removeItem(YT_CHANNEL_TITLE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function isTokenExpiredOrExpiring(expiresAt: number): boolean {
+  return !Number.isFinite(expiresAt) || expiresAt <= Date.now() + 60_000;
+}
+
+export async function fetchYouTubeOAuthStatus(
+  deviceId: string
+): Promise<YouTubeStatusResponse> {
+  const res = await fetch(
+    `/api/youtube/status?deviceId=${encodeURIComponent(deviceId)}`,
+    {
+      method: 'GET',
+      cache: 'no-store',
+    }
+  );
+  if (!res.ok) {
+    const errData = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errData.error || `Status check failed (${res.status}).`);
+  }
+  return (await res.json()) as YouTubeStatusResponse;
+}
+
+export async function refreshYouTubeAccessToken(
+  refreshToken: string
+): Promise<{ access_token: string; expires_at: number }> {
+  const res = await fetch('/api/youtube/refresh', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ refresh_token: refreshToken }),
   });
 
-  return `${GOOGLE_OAUTH_AUTH_ENDPOINT}?${params.toString()}`;
-}
+  const data = (await res.json().catch(() => ({}))) as {
+    access_token?: string;
+    expires_at?: number;
+    error?: string;
+    invalidGrant?: boolean;
+  };
 
-export function parseGoogleOAuthHashParams(): ParsedOAuthHashResult | null {
-  if (typeof window === 'undefined' || !window.location.hash) {
-    return null;
+  if (!res.ok || !data.access_token || !data.expires_at) {
+    if (data.invalidGrant) {
+      clearYouTubeCredentials();
+    }
+    throw new Error(data.error || 'Could not refresh YouTube session. Please reconnect.');
   }
 
-  const rawHash = window.location.hash.startsWith('#')
-    ? window.location.hash.slice(1)
-    : window.location.hash;
-
-  if (!rawHash) return null;
-
-  const params = new URLSearchParams(rawHash);
-  const accessToken = params.get('access_token');
-  const expiresInRaw = params.get('expires_in');
-  const error = params.get('error');
-  const errorDescription = params.get('error_description');
-  const returnedState = params.get('state');
-
-  if (!accessToken && !error) {
-    return null;
-  }
-
-  // Strip OAuth tokens/errors from the URL bar cleanly
-  try {
-    window.history.replaceState(
-      null,
-      '',
-      `${window.location.pathname}${window.location.search}`
-    );
-  } catch {
-    // Ignore history API restrictions
-  }
-
-  let expectedState: string | null = null;
-  try {
-    expectedState =
-      sessionStorage.getItem(YT_OAUTH_STATE_KEY) || localStorage.getItem(YT_OAUTH_STATE_KEY);
-    sessionStorage.removeItem(YT_OAUTH_STATE_KEY);
-    localStorage.removeItem(YT_OAUTH_STATE_KEY);
-  } catch {
-    // Ignore storage errors
-  }
-
-  if (error) {
-    return {
-      error: errorDescription || `Google OAuth authorization failed (${error}).`,
-    };
-  }
-
-  if (expectedState && returnedState && expectedState !== returnedState) {
-    return {
-      error: 'Google OAuth security state mismatch. Please click "Connect YouTube Channel" again.',
-    };
-  }
-
-  if (!accessToken) {
-    return {
-      error: 'No access token returned by Google OAuth.',
-    };
-  }
-
-  const parsedExpires = expiresInRaw ? Number.parseInt(expiresInRaw, 10) : 3600;
-  const expiresInSec =
-    Number.isFinite(parsedExpires) && parsedExpires > 0 ? parsedExpires : 3600;
-
-  storeYouTubeToken(accessToken, expiresInSec);
+  saveYouTubeCredentials({
+    accessToken: data.access_token,
+    expiresAt: data.expires_at,
+  });
 
   return {
-    accessToken,
-    expiresInSec,
+    access_token: data.access_token,
+    expires_at: data.expires_at,
   };
+}
+
+export async function ensureValidYouTubeAccessToken(): Promise<{
+  accessToken: string;
+  channelTitle: string | null;
+} | null> {
+  const creds = getSavedYouTubeCredentials();
+
+  if (creds.accessToken && !isTokenExpiredOrExpiring(creds.expiresAt)) {
+    return {
+      accessToken: creds.accessToken,
+      channelTitle: creds.channelTitle,
+    };
+  }
+
+  if (creds.refreshToken) {
+    const refreshed = await refreshYouTubeAccessToken(creds.refreshToken);
+    return {
+      accessToken: refreshed.access_token,
+      channelTitle: creds.channelTitle,
+    };
+  }
+
+  return null;
 }
 
 export async function uploadVideoToYouTube(options: {

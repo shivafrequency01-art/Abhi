@@ -4,6 +4,10 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
+import { handleYoutubeAuth } from './api/youtube/auth.js';
+import { handleYoutubeCallback } from './api/youtube/callback.js';
+import { handleYoutubeStatus } from './api/youtube/status.js';
+import { handleYoutubeRefresh } from './api/youtube/refresh.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -14,6 +18,50 @@ const isProduction = process.env.NODE_ENV === 'production';
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api/youtube/auth', (req, res) => {
+    void handleYoutubeAuth(
+      {
+        method: req.method,
+        headers: req.headers,
+        query: req.query as Record<string, string | string[] | undefined>,
+      },
+      res
+    );
+  });
+
+  app.get('/api/youtube/callback', (req, res) => {
+    void handleYoutubeCallback(
+      {
+        method: req.method,
+        headers: req.headers,
+        query: req.query as Record<string, string | string[] | undefined>,
+      },
+      res
+    );
+  });
+
+  app.get('/api/youtube/status', (req, res) => {
+    void handleYoutubeStatus(
+      {
+        method: req.method,
+        headers: req.headers,
+        query: req.query as Record<string, string | string[] | undefined>,
+      },
+      res
+    );
+  });
+
+  app.post('/api/youtube/refresh', (req, res) => {
+    void handleYoutubeRefresh(
+      {
+        method: req.method,
+        headers: req.headers,
+        body: req.body,
+      },
+      res
+    );
+  });
 
   app.post('/api/ai-setup', async (req, res) => {
     const theme = typeof req.body?.theme === 'string' ? req.body.theme.trim() : '';
