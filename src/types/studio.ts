@@ -71,6 +71,24 @@ export interface StudioSettings {
   enableReactiveFrame: boolean;
 }
 
+export type ShivaMusicStyle =
+  | 'Heavy Bass Trap'
+  | 'Aggressive Hip-Hop & Rap'
+  | 'Cosmic Psy-Trance'
+  | 'Cinematic Tandav Orchestral'
+  | '432Hz Deep Meditation';
+
+export interface AudioStyleAnalysis {
+  style: ShivaMusicStyle;
+  presetId: MoodPresetId;
+  visualizerStyle: VisualizerStyle;
+  bpm: number;
+  subBassEnergy: number;
+  transientPunch: number;
+  dynamicRange: number;
+  source: 'audio-buffer' | 'filename-fallback';
+}
+
 export interface AudioMetrics {
   bass: number; // 0..1 normalized (20-150Hz)
   mid: number; // 0..1 normalized (150-2500Hz)
@@ -82,6 +100,7 @@ export interface AiSetupResponse {
   presetId: MoodPresetId;
   trackTitle: string;
   visualizerStyle: VisualizerStyle;
+  detectedStyle?: ShivaMusicStyle;
   youtubeTitle: string;
   youtubeDescription: string;
   hashtags: string[];

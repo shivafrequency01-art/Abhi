@@ -7,13 +7,18 @@ import {
   AlertCircle,
   CheckCircle2,
   Youtube,
+  Loader2,
+  Download,
+  X,
 } from 'lucide-react';
 import { AudioEngine } from './audio/AudioEngine';
 import { ShivaVisualizerEngine } from './canvas/ShivaVisualizerEngine';
 import { MOOD_PRESETS } from './presets/moodPresets';
 import {
   AiSetupResponse,
+  AudioStyleAnalysis,
   MoodPresetId,
+  ShivaMusicStyle,
   StudioSettings,
 } from './types/studio';
 import { StudioSidebar } from './components/StudioSidebar';
@@ -23,7 +28,12 @@ import {
   YouTubeStudioPanel,
 } from './components/YouTubeStudioPanel';
 import { exportVideoFast } from './utils/fastVideoExporter';
-import { generateThemeForSong } from './utils/songThemeGenerator';
+import {
+  cleanSongFilename,
+  DEFAULT_SHIVA_STYLE,
+  generateThemeForSong,
+} from './utils/songThemeGenerator';
+import { getPresetForShivaStyle } from './utils/audioStyleDetector';
 import {
   generateAutoCenterLogo,
   generateAutoCoverArtwork,
@@ -75,6 +85,9 @@ export default function App() {
   const [renderedVideo, setRenderedVideo] = useState<RenderedVideoAsset | null>(null);
 
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  const [detectedStyle, setDetectedStyle] = useState<ShivaMusicStyle>(DEFAULT_SHIVA_STYLE);
+  const [audioAnalysis, setAudioAnalysis] = useState<AudioStyleAnalysis | null>(null);
+  const [autoSeoSignal, setAutoSeoSignal] = useState(0);
   const [statusBanner, setStatusBanner] = useState<{
     type: 'error' | 'success';
     message: string;
@@ -86,7 +99,6 @@ export default function App() {
   const audioEngineRef = useRef<AudioEngine | null>(null);
   const visualizerRef = useRef<ShivaVisualizerEngine | null>(null);
   const settingsRef = useRef<StudioSettings>(INITIAL_SETTINGS);
-  const isExportingRef = useRef(false);
   const bgImageRef = useRef<HTMLImageElement | null>(null);
   const emblemImageRef = useRef<HTMLImageElement | null>(null);
   const manualArtworkRef = useRef(false);
@@ -94,19 +106,19 @@ export default function App() {
   const autoVisualsGenRef = useRef(0);
   const songBaseNameRef = useRef<string>(INITIAL_SETTINGS.trackTitle);
   const exportAbortRef = useRef<AbortController | null>(null);
+  const exportJobIdRef = useRef(0);
+  const uploadSeqRef = useRef(0);
+  const manualCancelRef = useRef(false);
   const artworkUrlRef = useRef<string | null>(null);
   const emblemUrlRef = useRef<string | null>(null);
   const lastExportUrlRef = useRef<string | null>(null);
+  const renderedSignatureRef = useRef<string | null>(null);
   const themeSaltRef = useRef(0);
   const durationRef = useRef(0);
 
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
-
-  useEffect(() => {
-    isExportingRef.current = isExporting;
-  }, [isExporting]);
 
   const syncAutoVisuals = useCallback(
     async (songName: string, targetSettings: StudioSettings, salt: number) => {
@@ -175,7 +187,7 @@ export default function App() {
       lastFrameTime = now;
 
       const canvas = canvasRef.current;
-      if (canvas && !isExportingRef.current) {
+      if (canvas) {
         const currentSettings = settingsRef.current;
         const targetW = currentSettings.aspectRatio === '16:9' ? 1280 : 720;
         const targetH = currentSettings.aspectRatio === '16:9' ? 720 : 1280;
@@ -254,57 +266,230 @@ export default function App() {
     a.remove();
   }, []);
 
+  const computeRenderSignature = useCallback(
+    (s: StudioSettings, sourceTag: string) =>
+      JSON.stringify({
+        sourceTag,
+        presetId: s.presetId,
+        aspectRatio: s.aspectRatio,
+        exportQuality: s.exportQuality,
+        geometryMotif: s.geometryMotif,
+        customPalette: s.customPalette?.themeLabel ?? null,
+        bassPulseIntensity: s.bassPulseIntensity,
+        particleDensity: s.particleDensity,
+        glowStrength: s.glowStrength,
+        visualizerStyle: s.visualizerStyle,
+        trackTitle: s.trackTitle,
+        channelSubtitle: s.channelSubtitle,
+        mantraCaption: s.mantraCaption,
+        showOverlay: s.showOverlay,
+        useSourceVideoBg: s.useSourceVideoBg,
+        enableGodRays: s.enableGodRays,
+        enableWarpTunnel: s.enableWarpTunnel,
+        enableChromaticDrop: s.enableChromaticDrop,
+        enableReactiveFrame: s.enableReactiveFrame,
+        manualArt: manualArtworkRef.current ? artworkUrlRef.current : 'auto',
+        manualEmblem: manualEmblemRef.current ? emblemUrlRef.current : 'auto',
+      }),
+    []
+  );
+
+  const startRenderJob = useCallback(
+    async (options: {
+      autoDownload: boolean;
+      fileSnapshot?: File | null;
+      settingsSnapshot?: StudioSettings;
+      sourceTag?: string;
+    }) => {
+      const engine = audioEngineRef.current;
+      if (!engine || engine.getMode() === 'none') return;
+
+      manualCancelRef.current = false;
+      exportAbortRef.current?.abort();
+
+      const jobId = ++exportJobIdRef.current;
+      const abortController = new AbortController();
+      exportAbortRef.current = abortController;
+
+      const targetFile =
+        options.fileSnapshot !== undefined ? options.fileSnapshot : engine.getCurrentFile();
+      const targetSettings = options.settingsSnapshot ?? settingsRef.current;
+      const sourceTag = options.sourceTag ?? targetFile?.name ?? 'demo';
+
+      try {
+        setIsExporting(true);
+        setExportProgress(1);
+
+        const audioBuffer = await engine.getExportAudioBuffer(targetFile, abortController.signal);
+        if (abortController.signal.aborted || exportJobIdRef.current !== jobId) {
+          return;
+        }
+
+        const { blob, blobUrl, filename } = await exportVideoFast({
+          audioBuffer,
+          settings: targetSettings,
+          bgImage: bgImageRef.current,
+          hasManualArtwork: manualArtworkRef.current,
+          emblemImage: emblemImageRef.current,
+          sourceVideoUrl: engine.getSourceUrl(),
+          sourceVideoFile: targetFile,
+          onProgress: (pct) => {
+            if (exportJobIdRef.current === jobId) {
+              setExportProgress(pct);
+            }
+          },
+          signal: abortController.signal,
+        });
+
+        if (abortController.signal.aborted || exportJobIdRef.current !== jobId) {
+          URL.revokeObjectURL(blobUrl);
+          return;
+        }
+
+        if (lastExportUrlRef.current) {
+          URL.revokeObjectURL(lastExportUrlRef.current);
+        }
+        lastExportUrlRef.current = blobUrl;
+        renderedSignatureRef.current = computeRenderSignature(targetSettings, sourceTag);
+        setRenderedVideo({ blob, url: blobUrl, filename });
+
+        if (options.autoDownload) {
+          triggerDownload(blobUrl, filename);
+          showBanner('success', `Downloaded: ${filename}`);
+        } else {
+          showBanner('success', `Video Ready for YouTube: ${filename}`);
+        }
+      } catch (err) {
+        if (exportJobIdRef.current !== jobId) return;
+        if (err instanceof Error && err.message === 'Export cancelled.') {
+          if (manualCancelRef.current) {
+            showBanner('error', 'Video rendering cancelled.');
+          }
+        } else {
+          showBanner(
+            'error',
+            err instanceof Error ? err.message : 'Failed to generate video.'
+          );
+        }
+      } finally {
+        if (exportJobIdRef.current === jobId) {
+          exportAbortRef.current = null;
+          setIsExporting(false);
+          setExportProgress(0);
+        }
+      }
+    },
+    [computeRenderSignature, showBanner, triggerDownload]
+  );
+
   const handleAudioUpload = useCallback(
     async (file: File) => {
       const engine = audioEngineRef.current;
       if (!engine) return;
+      const uploadSeq = ++uploadSeqRef.current;
+
       try {
         setStatusBanner(null);
 
+        // Cleanly cancel any previous background render right away
+        manualCancelRef.current = false;
+        exportAbortRef.current?.abort();
+        exportJobIdRef.current += 1;
+        setIsExporting(false);
+        setExportProgress(0);
+        renderedSignatureRef.current = null;
+        setRenderedVideo(null);
+
         const { duration: dur, hasVideo } = await engine.loadFile(file);
+        if (uploadSeqRef.current !== uploadSeq) return;
+
         const baseName = file.name.replace(/\.[^/.]+$/, '');
-        const cleanTitle = baseName.toUpperCase().slice(0, 48) || settingsRef.current.trackTitle;
+        const cleanTitle =
+          cleanSongFilename(baseName).toUpperCase().slice(0, 48) ||
+          baseName.toUpperCase().slice(0, 48) ||
+          settingsRef.current.trackTitle;
 
         themeSaltRef.current = 0;
         durationRef.current = dur;
         songBaseNameRef.current = baseName;
-        const songTheme = generateThemeForSong(baseName, dur, 0);
 
         setAudioFileName(file.name);
         setHasSourceVideo(hasVideo);
         setIsDemoMode(false);
-        setRenderedVideo(null);
         setDuration(dur);
         setCurrentTime(0);
+
+        await engine.play();
+        if (uploadSeqRef.current !== uploadSeq) return;
+        setIsPlaying(true);
+
+        const songTheme = generateThemeForSong(baseName, dur, 0);
+        const analysis = await engine.analyzeStyle(baseName);
+        if (uploadSeqRef.current !== uploadSeq) return;
+
+        const stylePreset = MOOD_PRESETS[analysis.presetId];
+        const useSongPalette = songTheme.presetId === analysis.presetId;
 
         const nextSettings: StudioSettings = {
           ...settingsRef.current,
           ...songTheme,
+          presetId: stylePreset.id,
+          customPalette: useSongPalette ? songTheme.customPalette ?? null : null,
+          geometryMotif: useSongPalette
+            ? songTheme.geometryMotif ?? stylePreset.defaultGeometry
+            : stylePreset.defaultGeometry,
+          bassPulseIntensity: stylePreset.defaultBassPulse,
+          particleDensity: stylePreset.defaultParticleDensity,
+          glowStrength: stylePreset.defaultGlowStrength,
+          visualizerStyle: analysis.visualizerStyle,
           trackTitle: cleanTitle,
           useSourceVideoBg: hasVideo,
         };
         settingsRef.current = nextSettings;
         setSettings(nextSettings);
-        void syncAutoVisuals(baseName, nextSettings, 0);
+        setDetectedStyle(analysis.style);
+        setAudioAnalysis(analysis);
+        setAutoSeoSignal((n) => n + 1);
 
-        await engine.play();
-        setIsPlaying(true);
+        await syncAutoVisuals(baseName, nextSettings, 0);
+        if (uploadSeqRef.current !== uploadSeq) return;
+
+        // Automatically start non-blocking background video rendering for upload
+        void startRenderJob({
+          autoDownload: false,
+          fileSnapshot: file,
+          settingsSnapshot: nextSettings,
+          sourceTag: file.name,
+        });
       } catch (err) {
+        if (uploadSeqRef.current !== uploadSeq) return;
         showBanner(
           'error',
           err instanceof Error ? err.message : 'Unable to load audio/video file.'
         );
       }
     },
-    [showBanner, syncAutoVisuals]
+    [showBanner, startRenderJob, syncAutoVisuals]
   );
 
   const handlePlayDemoBeat = useCallback(async () => {
     const engine = audioEngineRef.current;
     if (!engine) return;
+    const uploadSeq = ++uploadSeqRef.current;
+
     try {
       setStatusBanner(null);
+      manualCancelRef.current = false;
+      exportAbortRef.current?.abort();
+      exportJobIdRef.current += 1;
+      setIsExporting(false);
+      setExportProgress(0);
+      renderedSignatureRef.current = null;
+      setRenderedVideo(null);
+
       const dur = await engine.activateDemoMode();
+      if (uploadSeqRef.current !== uploadSeq) return;
+
       themeSaltRef.current += 1;
       durationRef.current = dur;
       songBaseNameRef.current = 'Mahakal Tandav Demo';
@@ -313,20 +498,29 @@ export default function App() {
       setAudioFileName(null);
       setHasSourceVideo(false);
       setIsDemoMode(true);
-      setRenderedVideo(null);
       setDuration(dur);
       setCurrentTime(0);
+
+      await engine.play();
+      if (uploadSeqRef.current !== uploadSeq) return;
+      setIsPlaying(true);
+
+      const analysis = await engine.analyzeStyle('Mahakal Tandav Demo');
+      if (uploadSeqRef.current !== uploadSeq) return;
+      const stylePreset = MOOD_PRESETS[analysis.presetId];
 
       const nextSettings: StudioSettings = {
         ...settingsRef.current,
         ...demoTheme,
+        presetId: stylePreset.id,
+        visualizerStyle: analysis.visualizerStyle,
       };
       settingsRef.current = nextSettings;
       setSettings(nextSettings);
+      setDetectedStyle(analysis.style);
+      setAudioAnalysis(analysis);
+      setAutoSeoSignal((n) => n + 1);
       void syncAutoVisuals('Mahakal Tandav Demo', nextSettings, themeSaltRef.current);
-
-      await engine.play();
-      setIsPlaying(true);
     } catch (err) {
       showBanner(
         'error',
@@ -500,73 +694,21 @@ export default function App() {
     audioEngineRef.current?.setVolume(vol);
   }, []);
 
-  const renderAndMaybeDownload = useCallback(
-    async (autoDownload: boolean) => {
-      const engine = audioEngineRef.current;
-      if (!engine || engine.getMode() === 'none' || isExporting) return;
-
-      const abortController = new AbortController();
-      exportAbortRef.current = abortController;
-
-      try {
-        setStatusBanner(null);
-        setIsExporting(true);
-        isExportingRef.current = true;
-        setExportProgress(1);
-
-        await engine.pause();
-        setIsPlaying(false);
-
-        const audioBuffer = await engine.getExportAudioBuffer();
-        const { blob, blobUrl, filename } = await exportVideoFast({
-          audioBuffer,
-          settings: settingsRef.current,
-          bgImage: bgImageRef.current,
-          hasManualArtwork: manualArtworkRef.current,
-          emblemImage: emblemImageRef.current,
-          sourceVideoUrl: engine.getSourceUrl(),
-          onProgress: setExportProgress,
-          signal: abortController.signal,
-        });
-
-        if (lastExportUrlRef.current) {
-          URL.revokeObjectURL(lastExportUrlRef.current);
-        }
-        lastExportUrlRef.current = blobUrl;
-        setRenderedVideo({ blob, url: blobUrl, filename });
-
-        if (autoDownload) {
-          triggerDownload(blobUrl, filename);
-          showBanner('success', `Downloaded: ${filename}`);
-        } else {
-          showBanner('success', `Video ready to upload: ${filename}`);
-        }
-      } catch (err) {
-        if (err instanceof Error && err.message === 'Export cancelled.') {
-          showBanner('error', 'Video rendering cancelled.');
-        } else {
-          showBanner(
-            'error',
-            err instanceof Error ? err.message : 'Failed to generate video.'
-          );
-        }
-      } finally {
-        exportAbortRef.current = null;
-        isExportingRef.current = false;
-        setIsExporting(false);
-        setExportProgress(0);
-      }
-    },
-    [isExporting, showBanner, triggerDownload]
-  );
-
   const handleDownloadVideo = useCallback(() => {
-    void renderAndMaybeDownload(true);
-  }, [renderAndMaybeDownload]);
+    const sourceTag = audioFileName ?? 'demo';
+    const currentSig = computeRenderSignature(settingsRef.current, sourceTag);
+    if (renderedVideo && !isExporting && renderedSignatureRef.current === currentSig) {
+      triggerDownload(renderedVideo.url, renderedVideo.filename);
+      showBanner('success', `Downloaded: ${renderedVideo.filename}`);
+      return;
+    }
+    void startRenderJob({ autoDownload: true, sourceTag });
+  }, [audioFileName, computeRenderSignature, isExporting, renderedVideo, showBanner, startRenderJob, triggerDownload]);
 
   const handleRenderForYouTube = useCallback(() => {
-    void renderAndMaybeDownload(false);
-  }, [renderAndMaybeDownload]);
+    const sourceTag = audioFileName ?? 'demo';
+    void startRenderJob({ autoDownload: false, sourceTag });
+  }, [audioFileName, startRenderJob]);
 
   const handleDownloadExistingVideo = useCallback(() => {
     if (!renderedVideo) return;
@@ -574,8 +716,31 @@ export default function App() {
   }, [renderedVideo, triggerDownload]);
 
   const handleCancelExport = useCallback(() => {
+    manualCancelRef.current = true;
     exportAbortRef.current?.abort();
   }, []);
+
+  const handleSelectMusicStyle = useCallback(
+    (style: ShivaMusicStyle) => {
+      setDetectedStyle(style);
+      const mapped = getPresetForShivaStyle(style);
+      const preset = MOOD_PRESETS[mapped.presetId] ?? MOOD_PRESETS['tandav-fire'];
+      const nextSettings: StudioSettings = {
+        ...settingsRef.current,
+        presetId: preset.id,
+        customPalette: null,
+        geometryMotif: preset.defaultGeometry,
+        bassPulseIntensity: preset.defaultBassPulse,
+        particleDensity: preset.defaultParticleDensity,
+        glowStrength: preset.defaultGlowStrength,
+        visualizerStyle: mapped.visualizerStyle,
+      };
+      settingsRef.current = nextSettings;
+      setSettings(nextSettings);
+      void syncAutoVisuals(songBaseNameRef.current, nextSettings, themeSaltRef.current);
+    },
+    [syncAutoVisuals]
+  );
 
   const handleApplyAiSetup = useCallback(
     (setup: AiSetupResponse) => {
@@ -603,15 +768,10 @@ export default function App() {
     setRightPanelOpen(true);
   }, []);
 
-  const handleStageDragOver = useCallback(
-    (e: React.DragEvent) => {
-      e.preventDefault();
-      if (!isExporting) {
-        setIsDraggingFile(true);
-      }
-    },
-    [isExporting]
-  );
+  const handleStageDragOver = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDraggingFile(true);
+  }, []);
 
   const handleStageDragLeave = useCallback(() => {
     setIsDraggingFile(false);
@@ -621,7 +781,6 @@ export default function App() {
     (e: React.DragEvent) => {
       e.preventDefault();
       setIsDraggingFile(false);
-      if (isExporting) return;
 
       const file = e.dataTransfer.files?.[0];
       if (!file) return;
@@ -632,7 +791,7 @@ export default function App() {
         void handleAudioUpload(file);
       }
     },
-    [handleArtworkUpload, handleAudioUpload, isExporting]
+    [handleArtworkUpload, handleAudioUpload]
   );
 
   const hasAudio = Boolean(audioFileName) || isDemoMode;
@@ -710,6 +869,70 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {/* Slim Non-Blocking Sticky Render Status Bar */}
+      {(isExporting || (renderedVideo && hasAudio)) && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`sticky top-14 z-20 lg:static shrink-0 border-b px-3 sm:px-6 py-1.5 backdrop-blur-md flex items-center justify-between gap-3 text-xs ${
+            isExporting
+              ? 'bg-[#091221]/95 border-[#00F0FF]/25'
+              : 'bg-emerald-950/35 border-emerald-500/25'
+          }`}
+        >
+          {isExporting ? (
+            <>
+              <div className="flex items-center gap-2 min-w-0 shrink-0">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00F0FF] shrink-0" />
+                <span className="font-mono font-semibold text-[#00F0FF] tabular-nums whitespace-nowrap">
+                  Auto-Rendering Video: {exportProgress}%...
+                </span>
+              </div>
+              <div className="flex-1 max-w-md h-1.5 rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-[#FF6B00] to-[#00F0FF] transition-all duration-150"
+                  style={{ width: `${Math.max(2, exportProgress)}%` }}
+                />
+              </div>
+              <div className="flex items-center gap-3 shrink-0">
+                <span className="hidden md:inline text-[11px] text-slate-400">
+                  Play, scrub &amp; edit SEO freely
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCancelExport}
+                  aria-label="Cancel background video render"
+                  className="px-2 py-0.5 rounded border border-white/15 bg-white/[0.05] hover:bg-red-500/20 hover:border-red-500/40 text-[11px] text-slate-300 hover:text-red-200 flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                  <span>Cancel</span>
+                </button>
+              </div>
+            </>
+          ) : renderedVideo ? (
+            <>
+              <div className="flex items-center gap-2 min-w-0">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span className="font-semibold text-emerald-300 whitespace-nowrap">
+                  Video Ready for YouTube ✓
+                </span>
+                <span className="hidden sm:inline text-slate-400 truncate max-w-[260px]">
+                  · {renderedVideo.filename}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleDownloadExistingVideo}
+                className="px-2.5 py-1 rounded-md bg-white/[0.07] hover:bg-white/[0.14] border border-white/10 text-[11px] font-medium text-white flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Download className="w-3 h-3 text-[#00F0FF]" />
+                <span>Download MP4</span>
+              </button>
+            </>
+          ) : null}
+        </div>
+      )}
 
       {/* Main Studio Workspace */}
       <div className="flex-1 lg:min-h-0 flex flex-col lg:flex-row lg:overflow-hidden">
@@ -836,13 +1059,18 @@ export default function App() {
           isOpen={rightPanelOpen}
           hasAudio={hasAudio}
           audioFileName={audioFileName}
+          detectedStyle={detectedStyle}
+          audioAnalysis={audioAnalysis}
+          autoSeoSignal={autoSeoSignal}
           isExporting={isExporting}
           exportProgress={exportProgress}
           renderedVideo={renderedVideo}
           defaultTitle={settings.trackTitle}
           onClose={() => setRightPanelOpen(false)}
           onRenderVideo={handleRenderForYouTube}
+          onCancelExport={handleCancelExport}
           onDownloadRendered={handleDownloadExistingVideo}
+          onSelectStyle={handleSelectMusicStyle}
           onApplyAiSetup={handleApplyAiSetup}
           onNotify={showBanner}
         />

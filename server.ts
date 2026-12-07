@@ -17,6 +17,10 @@ async function startServer() {
 
   app.post('/api/ai-setup', async (req, res) => {
     const theme = typeof req.body?.theme === 'string' ? req.body.theme.trim() : '';
+    const style =
+      typeof req.body?.style === 'string' && req.body.style.trim()
+        ? req.body.style.trim()
+        : 'Heavy Bass Trap';
 
     if (!theme) {
       res.status(400).json({ error: 'Please enter a song name or Shiv Puran theme.' });
@@ -43,13 +47,15 @@ async function startServer() {
 
       const requestBase = {
         contents: `You are a viral YouTube Music SEO strategist & devotional cinematic producer for the channel "SHIVA FREQUENCY".
-Analyze this song topic / title: "${theme}"
+Analyze this track:
+- Main Topic: "${theme}"
+- Detected Audio Style: "${style}"
 
 Choose the single best visual mood preset from these exact IDs:
-- "tandav-fire" (Heavy Bass / Rap / Hip-Hop / Intense Tandav energy)
-- "mahakal-storm" (Aggressive Trap / Dark / Rudra / Kaal Bhairav lightning energy)
-- "kailash-dhyan" (Calm Devotional / Ambient / Om Namah Shivaya / Meditation)
-- "cosmic-neon" (Psytrance / Futuristic / Shiv Shakti / Cosmic space energy)
+- "tandav-fire" (Heavy Bass Trap / Cinematic Tandav Orchestral)
+- "mahakal-storm" (Aggressive Hip-Hop & Rap / Dark Rudra lightning energy)
+- "kailash-dhyan" (432Hz Deep Meditation / Calm Devotional)
+- "cosmic-neon" (Cosmic Psy-Trance / Futuristic space energy)
 
 Choose the best audio visualizer style from these exact values:
 - "circular"
@@ -59,8 +65,9 @@ Choose the best audio visualizer style from these exact values:
 
 Generate song-specific YouTube SEO fields:
 - trackTitle: Crisp uppercase Track Title for the video canvas overlay (2-5 impactful words).
-- youtubeTitle: 60-95 characters total. High-CTR YouTube Music title with power words + 1-2 relevant emojis + ending strictly with "| SHIVA FREQUENCY" (e.g. "🔥 GOONJA BRAHMNAAD | Heavy Bass Mahakal Tandav Trance | SHIVA FREQUENCY").
-- songHook: Exactly 2 energetic/emotional lines (Hinglish + English mix) tailored specifically to "${theme}" (no timestamps or hashtags).
+- powerSubtitle: Punchy 3-6 word style & power subtitle incorporating "${style}" (e.g. "${style} Tandav Resonance").
+- youtubeTitle: Strictly formatted as "🔥 ${theme.toUpperCase()} | {Detected Style & Power Subtitle} | SHIVA FREQUENCY" (under 95 chars).
+- songHook: Exactly 2 energetic/emotional lines (Hinglish + English mix) tailored specifically to "${theme}" and "${style}".
 - trackTimestamps: Clean 3-4 track timestamp lines tailored to "${theme}" starting with 00:00.
 - youtubeTags: Exactly 2-3 concise song-specific search keywords tailored to "${theme}" (plain phrases without #).`,
         config: {
@@ -81,10 +88,14 @@ Generate song-specific YouTube SEO fields:
                 type: Type.STRING,
                 description: 'One of: circular, bars, mirror, both',
               },
+              powerSubtitle: {
+                type: Type.STRING,
+                description: `Punchy 3-6 word power subtitle including "${style}".`,
+              },
               youtubeTitle: {
                 type: Type.STRING,
                 description:
-                  '60-95 char high-CTR YouTube Music title with 1-2 emojis ending with "| SHIVA FREQUENCY".',
+                  'Strict format: "🔥 MAIN TOPIC IN CAPS | Detected Style & Power Subtitle | SHIVA FREQUENCY".',
               },
               songHook: {
                 type: Type.STRING,
@@ -105,6 +116,7 @@ Generate song-specific YouTube SEO fields:
               'presetId',
               'trackTitle',
               'visualizerStyle',
+              'powerSubtitle',
               'youtubeTitle',
               'songHook',
               'trackTimestamps',
@@ -163,6 +175,8 @@ Generate song-specific YouTube SEO fields:
         visualizerStyle: validVisualizers.includes(parsed.visualizerStyle)
           ? parsed.visualizerStyle
           : 'both',
+        detectedStyle: style,
+        powerSubtitle: String(parsed.powerSubtitle || ''),
         youtubeTitle: String(parsed.youtubeTitle || theme),
         songHook: String(parsed.songHook || ''),
         trackTimestamps: String(parsed.trackTimestamps || ''),

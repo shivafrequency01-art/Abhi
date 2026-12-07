@@ -245,6 +245,7 @@ export async function exportVideoFast(options: {
   hasManualArtwork?: boolean;
   emblemImage: HTMLImageElement | null;
   sourceVideoUrl: string | null;
+  sourceVideoFile?: File | null;
   onProgress: (percent: number) => void;
   signal?: AbortSignal;
 }): Promise<{ blob: Blob; blobUrl: string; filename: string }> {
@@ -255,9 +256,12 @@ export async function exportVideoFast(options: {
     hasManualArtwork = false,
     emblemImage,
     sourceVideoUrl,
+    sourceVideoFile = null,
     onProgress,
     signal,
   } = options;
+
+  if (signal?.aborted) throw new Error('Export cancelled.');
 
   const isFastHd = settings.exportQuality !== 'full-hd';
   const width =
@@ -269,9 +273,12 @@ export async function exportVideoFast(options: {
 
   onProgress(2);
   const stereoAudio = await normalizeAudioToStereo48k(rawAudioBuffer);
+  if (signal?.aborted) throw new Error('Export cancelled.');
+
   const duration = stereoAudio.duration;
   const totalFrames = Math.max(1, Math.ceil(duration * fps));
   const codecCfg = await selectBestExportConfig(width, height, fps, videoBitrate);
+  if (signal?.aborted) throw new Error('Export cancelled.');
 
   // Mix mono PCM for offline FFT spectrum analysis
   const ch0 = stereoAudio.getChannelData(0);
@@ -281,11 +288,19 @@ export async function exportVideoFast(options: {
     monoSamples[i] = (ch0[i] + ch1[i]) * 0.5;
   }
 
-  // Optional offscreen source video element when exporting with MP4 video backdrop
+  // Dedicated isolated hidden <video> element for MP4 backdrop frames
   let exportVideoEl: HTMLVideoElement | null = null;
-  if (sourceVideoUrl && settings.useSourceVideoBg && !hasManualArtwork) {
+  let isolatedVideoUrl: string | null = null;
+  const activeVideoSrc =
+    sourceVideoFile && settings.useSourceVideoBg && !hasManualArtwork
+      ? (isolatedVideoUrl = URL.createObjectURL(sourceVideoFile))
+      : sourceVideoUrl && settings.useSourceVideoBg && !hasManualArtwork
+        ? sourceVideoUrl
+        : null;
+
+  if (activeVideoSrc) {
     exportVideoEl = document.createElement('video');
-    exportVideoEl.src = sourceVideoUrl;
+    exportVideoEl.src = activeVideoSrc;
     exportVideoEl.muted = true;
     exportVideoEl.playsInline = true;
     exportVideoEl.crossOrigin = 'anonymous';
@@ -299,8 +314,24 @@ export async function exportVideoFast(options: {
       exportVideoEl.addEventListener('error', done, { once: true });
       exportVideoEl.load();
     });
+    if (signal?.aborted) {
+      if (exportVideoEl) {
+        exportVideoEl.pause();
+        exportVideoEl.removeAttribute('src');
+        exportVideoEl.load();
+      }
+      if (isolatedVideoUrl) URL.revokeObjectURL(isolatedVideoUrl);
+      throw new Error('Export cancelled.');
+    }
     if (!exportVideoEl.videoWidth) {
+      exportVideoEl.pause();
+      exportVideoEl.removeAttribute('src');
+      exportVideoEl.load();
       exportVideoEl = null;
+      if (isolatedVideoUrl) {
+        URL.revokeObjectURL(isolatedVideoUrl);
+        isolatedVideoUrl = null;
+      }
     }
   }
 
@@ -309,6 +340,7 @@ export async function exportVideoFast(options: {
   offCanvas.height = height;
   const ctx = offCanvas.getContext('2d', { alpha: false });
   if (!ctx) {
+    if (isolatedVideoUrl) URL.revokeObjectURL(isolatedVideoUrl);
     throw new Error('Could not initialize offscreen 2D canvas context.');
   }
 
@@ -370,6 +402,7 @@ export async function exportVideoFast(options: {
       engine,
       settings,
       exportVideoEl,
+      isolatedVideoUrl,
       videoEncoder,
       audioEncoder,
       getError: () => encoderError,
@@ -444,6 +477,7 @@ export async function exportVideoFast(options: {
       engine,
       settings,
       exportVideoEl,
+      isolatedVideoUrl,
       videoEncoder,
       audioEncoder,
       getError: () => encoderError,
@@ -475,6 +509,7 @@ async function encodeAllAudioAndVideo(params: {
   engine: ShivaVisualizerEngine;
   settings: StudioSettings;
   exportVideoEl: HTMLVideoElement | null;
+  isolatedVideoUrl: string | null;
   videoEncoder: VideoEncoder;
   audioEncoder: AudioEncoder;
   getError: () => Error | null;
@@ -495,6 +530,7 @@ async function encodeAllAudioAndVideo(params: {
     engine,
     settings,
     exportVideoEl,
+    isolatedVideoUrl,
     videoEncoder,
     audioEncoder,
     getError,
@@ -535,7 +571,7 @@ async function encodeAllAudioAndVideo(params: {
     await audioEncoder.flush();
     onProgress(8);
 
-    // 2. Render & encode all video frames offline at max speed
+    // 2. Render & encode all video frames offline while yielding so UI stays responsive
     const re = new Float32Array(FFT_SIZE);
     const im = new Float32Array(FFT_SIZE);
     const freqData = new Uint8Array(BIN_COUNT);
@@ -594,7 +630,7 @@ async function encodeAllAudioAndVideo(params: {
         await new Promise((r) => setTimeout(r, 1));
       }
 
-      if (f % 12 === 0 || f === totalFrames - 1) {
+      if (f % 4 === 0 || f === totalFrames - 1) {
         onProgress(8 + Math.round(((f + 1) / totalFrames) * 90));
         await new Promise((r) => setTimeout(r, 0));
       }
@@ -609,6 +645,9 @@ async function encodeAllAudioAndVideo(params: {
       exportVideoEl.pause();
       exportVideoEl.removeAttribute('src');
       exportVideoEl.load();
+    }
+    if (isolatedVideoUrl) {
+      URL.revokeObjectURL(isolatedVideoUrl);
     }
   }
 }

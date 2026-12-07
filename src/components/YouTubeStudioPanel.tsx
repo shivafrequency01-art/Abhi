@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Sparkles,
   Youtube,
@@ -14,11 +14,18 @@ import {
   ChevronDown,
   ChevronRight,
 } from 'lucide-react';
-import { AiSetupResponse } from '../types/studio';
-import { MOOD_PRESETS } from '../presets/moodPresets';
 import {
+  AiSetupResponse,
+  AudioStyleAnalysis,
+  ShivaMusicStyle,
+} from '../types/studio';
+import { MOOD_PRESETS } from '../presets/moodPresets';
+import { SHIVA_MUSIC_STYLES } from '../utils/audioStyleDetector';
+import {
+  buildLiveYouTubeTitle,
   buildMasterDescription,
   cleanSongFilename,
+  DEFAULT_MAIN_TOPIC,
   generateProYouTubeSeo,
   resolveClientGeminiKey,
   SHIVA_MASTER_TAGS,
@@ -43,13 +50,18 @@ interface YouTubeStudioPanelProps {
   isOpen: boolean;
   hasAudio: boolean;
   audioFileName: string | null;
+  detectedStyle: ShivaMusicStyle;
+  audioAnalysis: AudioStyleAnalysis | null;
+  autoSeoSignal: number;
   isExporting: boolean;
   exportProgress: number;
   renderedVideo: RenderedVideoAsset | null;
   defaultTitle: string;
   onClose: () => void;
   onRenderVideo: () => void;
+  onCancelExport: () => void;
   onDownloadRendered: () => void;
+  onSelectStyle: (style: ShivaMusicStyle) => void;
   onApplyAiSetup: (setup: AiSetupResponse) => void;
   onNotify: (type: 'error' | 'success', message: string) => void;
 }
@@ -62,17 +74,25 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
     isOpen,
     hasAudio,
     audioFileName,
+    detectedStyle,
+    audioAnalysis,
+    autoSeoSignal,
     isExporting,
     exportProgress,
     renderedVideo,
     defaultTitle,
     onClose,
     onRenderVideo,
+    onCancelExport,
     onDownloadRendered,
+    onSelectStyle,
     onApplyAiSetup,
     onNotify,
   }) => {
     const [themeTopic, setThemeTopic] = useState('');
+    const themeTopicRef = useRef(themeTopic);
+    themeTopicRef.current = themeTopic;
+
     const [seoLoading, setSeoLoading] = useState(false);
     const [seoSummary, setSeoSummary] = useState<string | null>(null);
     const [seoError, setSeoError] = useState<string | null>(null);
@@ -108,13 +128,10 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
     const [gisReady, setGisReady] = useState(() => isGoogleIdentityReady());
     const [inIframe] = useState(() => isInsideIframe());
 
-    const [ytTitle, setYtTitle] = useState(defaultTitle);
-    const ytTitleRef = useRef(ytTitle);
-    ytTitleRef.current = ytTitle;
-    const prevDefaultTitleRef = useRef(defaultTitle);
-    const prevAudioFileRef = useRef<string | null>(audioFileName);
+    const initialLiveTitle = buildLiveYouTubeTitle(DEFAULT_MAIN_TOPIC, detectedStyle);
+    const [ytTitle, setYtTitle] = useState(initialLiveTitle);
     const [ytDescription, setYtDescription] = useState(() =>
-      buildMasterDescription(defaultTitle)
+      buildMasterDescription(initialLiveTitle)
     );
     const [ytTagsText, setYtTagsText] = useState(() => SHIVA_MASTER_TAGS.join(', '));
     const [privacyStatus, setPrivacyStatus] = useState<YouTubePrivacyStatus>('private');
@@ -123,11 +140,24 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
     const [isUploading, setIsUploading] = useState(false);
     const [uploadProgress, setUploadProgress] = useState(0);
     const [uploadError, setUploadError] = useState<string | null>(null);
+    const [waitingForRenderNotice, setWaitingForRenderNotice] = useState(false);
     const [uploadResult, setUploadResult] = useState<{
       videoId: string;
       studioUrl: string;
       watchUrl: string;
     } | null>(null);
+
+    const seoReqIdRef = useRef(0);
+    const debounceTimerRef = useRef<number | null>(null);
+    const prevAutoSeoSignalRef = useRef(autoSeoSignal);
+    const geminiApiKeyRef = useRef(geminiApiKey);
+    geminiApiKeyRef.current = geminiApiKey;
+    const detectedStyleRef = useRef(detectedStyle);
+    detectedStyleRef.current = detectedStyle;
+    const onApplyAiSetupRef = useRef(onApplyAiSetup);
+    onApplyAiSetupRef.current = onApplyAiSetup;
+    const onNotifyRef = useRef(onNotify);
+    onNotifyRef.current = onNotify;
 
     useEffect(() => {
       let active = true;
@@ -144,31 +174,24 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
     }, []);
 
     useEffect(() => {
+      return () => {
+        if (debounceTimerRef.current !== null) {
+          window.clearTimeout(debounceTimerRef.current);
+        }
+      };
+    }, []);
+
+    useEffect(() => {
       if (accessToken || renderedVideo) {
         setUploadError(null);
       }
     }, [accessToken, renderedVideo]);
 
     useEffect(() => {
-      if (audioFileName && audioFileName !== prevAudioFileRef.current) {
-        const cleaned = cleanSongFilename(audioFileName) || defaultTitle;
-        setYtTitle(cleaned);
-        setYtDescription((prev) => syncDescriptionTitleLine(prev, cleaned));
-      } else if (
-        ytTitleRef.current === prevDefaultTitleRef.current ||
-        !ytTitleRef.current.trim()
-      ) {
-        setYtTitle(defaultTitle);
-        setYtDescription((prev) => syncDescriptionTitleLine(prev, defaultTitle));
+      if (!isExporting) {
+        setWaitingForRenderNotice(false);
       }
-      prevAudioFileRef.current = audioFileName;
-      prevDefaultTitleRef.current = defaultTitle;
-    }, [audioFileName, defaultTitle]);
-
-    useEffect(() => {
-      setSeoUpdated(false);
-      setSeoError(null);
-    }, [audioFileName]);
+    }, [isExporting]);
 
     useEffect(() => {
       try {
@@ -178,13 +201,126 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
       }
     }, [clientId]);
 
+    const executeAutoSeo = useCallback(
+      async (topic: string, style: ShivaMusicStyle, isAutoTrigger: boolean) => {
+        const cleanTopic = topic.trim() || DEFAULT_MAIN_TOPIC;
+        const reqId = ++seoReqIdRef.current;
+
+        setSeoError(null);
+        setSeoLoading(true);
+        if (!isAutoTrigger) {
+          setSeoUpdated(false);
+        }
+
+        try {
+          const setup = await generateProYouTubeSeo({
+            topic: cleanTopic,
+            style,
+            userApiKey: geminiApiKeyRef.current,
+          });
+
+          if (reqId !== seoReqIdRef.current) return;
+
+          onApplyAiSetupRef.current(setup);
+          setYtTitle(setup.youtubeTitle);
+          setYtDescription(setup.youtubeDescription);
+          const tags =
+            setup.youtubeTags && setup.youtubeTags.length > 0
+              ? setup.youtubeTags
+              : SHIVA_MASTER_TAGS;
+          setYtTagsText(tags.join(', '));
+
+          const presetName = MOOD_PRESETS[setup.presetId]?.name ?? setup.presetId;
+          setSeoSummary(`${presetName} · ${style}`);
+          setSeoUpdated(true);
+          setSeoError(null);
+
+          if (!isAutoTrigger) {
+            onNotifyRef.current('success', `SEO Updated! Applied ${presetName} preset.`);
+          }
+        } catch (err) {
+          if (reqId !== seoReqIdRef.current) return;
+          const msg = err instanceof Error ? err.message : 'Gemini SEO request failed.';
+          setSeoError(msg);
+          setSeoUpdated(false);
+          if (msg.toLowerCase().includes('api key')) {
+            setGeminiKeyOpen(true);
+          }
+          if (!isAutoTrigger) {
+            onNotifyRef.current('error', msg);
+          }
+        } finally {
+          if (reqId === seoReqIdRef.current) {
+            setSeoLoading(false);
+          }
+        }
+      },
+      []
+    );
+
+    // Zero-click Auto-SEO trigger when an audio/video file or demo beat finishes style detection
+    useEffect(() => {
+      if (autoSeoSignal === prevAutoSeoSignalRef.current) return;
+      prevAutoSeoSignalRef.current = autoSeoSignal;
+
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+
+      const fallbackName = audioFileName
+        ? cleanSongFilename(audioFileName)
+        : cleanSongFilename(defaultTitle);
+      const topicToUse = themeTopicRef.current.trim() || fallbackName || DEFAULT_MAIN_TOPIC;
+
+      const liveTitle = buildLiveYouTubeTitle(topicToUse, detectedStyle);
+      setYtTitle(liveTitle);
+      setYtDescription((prev) => syncDescriptionTitleLine(prev, liveTitle));
+
+      void executeAutoSeo(topicToUse, detectedStyle, true);
+    }, [autoSeoSignal, audioFileName, defaultTitle, detectedStyle, executeAutoSeo]);
+
     if (!isOpen) return null;
 
-    const cleanedFileTopic = cleanSongFilename(audioFileName || defaultTitle);
+    const cleanedFileTopic = audioFileName ? cleanSongFilename(audioFileName) : '';
+    const effectiveMainTopic =
+      themeTopic.trim() || cleanedFileTopic || DEFAULT_MAIN_TOPIC;
     const hasConfiguredClientGeminiKey = Boolean(resolveClientGeminiKey(geminiApiKey));
+
+    const scheduleDebouncedSeo = (topic: string, style: ShivaMusicStyle) => {
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
+      debounceTimerRef.current = window.setTimeout(() => {
+        debounceTimerRef.current = null;
+        void executeAutoSeo(topic, style, true);
+      }, 1200);
+    };
+
+    const handleMainTopicChange = (nextVal: string) => {
+      setThemeTopic(nextVal);
+      if (seoError) setSeoError(null);
+
+      const nextTopic = nextVal.trim() || cleanedFileTopic || DEFAULT_MAIN_TOPIC;
+      const nextLiveTitle = buildLiveYouTubeTitle(nextTopic, detectedStyle);
+      setYtTitle(nextLiveTitle);
+      setYtDescription((prev) => syncDescriptionTitleLine(prev, nextLiveTitle));
+
+      scheduleDebouncedSeo(nextTopic, detectedStyle);
+    };
+
+    const handlePickStyle = (style: ShivaMusicStyle) => {
+      onSelectStyle(style);
+      const nextLiveTitle = buildLiveYouTubeTitle(effectiveMainTopic, style);
+      setYtTitle(nextLiveTitle);
+      setYtDescription((prev) => syncDescriptionTitleLine(prev, nextLiveTitle));
+
+      scheduleDebouncedSeo(effectiveMainTopic, style);
+    };
 
     const handleSaveGeminiKey = () => {
       const trimmed = geminiKeyDraft.trim();
+      geminiApiKeyRef.current = trimmed;
       setGeminiApiKey(trimmed);
       try {
         if (trimmed) {
@@ -198,54 +334,18 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
       setSeoError(null);
       setGeminiKeySavedNotice(true);
       window.setTimeout(() => setGeminiKeySavedNotice(false), 2500);
+      if (trimmed) {
+        void executeAutoSeo(effectiveMainTopic, detectedStyle, true);
+      }
     };
 
     const handleGenerateSeo = async (e: React.FormEvent) => {
       e.preventDefault();
-      setSeoError(null);
-      setSeoUpdated(false);
-
-      const query = themeTopic.trim() || cleanedFileTopic;
-      if (!query) {
-        const msg = 'Enter a song theme or upload a track first.';
-        setSeoError(msg);
-        onNotify('error', msg);
-        return;
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
       }
-
-      setSeoLoading(true);
-      try {
-        const setup = await generateProYouTubeSeo({
-          topic: query,
-          userApiKey: geminiApiKey,
-        });
-
-        onApplyAiSetup(setup);
-
-        setYtTitle(setup.youtubeTitle);
-        setYtDescription(setup.youtubeDescription);
-        const tags =
-          setup.youtubeTags && setup.youtubeTags.length > 0
-            ? setup.youtubeTags
-            : SHIVA_MASTER_TAGS;
-        setYtTagsText(tags.join(', '));
-
-        const presetName = MOOD_PRESETS[setup.presetId]?.name ?? setup.presetId;
-        setSeoSummary(`${presetName} · ${setup.trackTitle}`);
-        setSeoUpdated(true);
-        setSeoError(null);
-        onNotify('success', `SEO Updated! Applied ${presetName} preset.`);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Gemini SEO request failed.';
-        setSeoError(msg);
-        setSeoUpdated(false);
-        if (msg.toLowerCase().includes('api key')) {
-          setGeminiKeyOpen(true);
-        }
-        onNotify('error', msg);
-      } finally {
-        setSeoLoading(false);
-      }
+      await executeAutoSeo(effectiveMainTopic, detectedStyle, false);
     };
 
     const handleConnectYouTube = async () => {
@@ -288,6 +388,13 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
 
     const handleUploadToYouTube = async () => {
       setUploadError(null);
+
+      if (isExporting) {
+        setWaitingForRenderNotice(true);
+        return;
+      }
+
+      setWaitingForRenderNotice(false);
 
       if (!accessToken) {
         const msg = 'Connect your YouTube channel first before uploading.';
@@ -374,37 +481,64 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
             <form onSubmit={handleGenerateSeo} className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <label htmlFor="yt-theme-topic" className="block text-xs font-medium text-slate-300">
-                  Song Theme / Topic
+                  Main Topic
                 </label>
-                {seoUpdated && (
+                {seoLoading ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#00F0FF]/10 border border-[#00F0FF]/35 text-[10px] font-medium text-[#00F0FF]">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <span>Auto-generating SEO...</span>
+                  </span>
+                ) : seoUpdated && !seoError ? (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-950/80 border border-emerald-500/40 text-[10px] font-semibold text-emerald-300">
                     <CheckCircle2 className="w-3 h-3 text-emerald-400" />
-                    <span>SEO Updated!</span>
+                    <span>SEO Auto-Updated ✓</span>
                   </span>
-                )}
+                ) : null}
               </div>
 
               <input
                 id="yt-theme-topic"
                 type="text"
                 value={themeTopic}
-                onChange={(e) => {
-                  setThemeTopic(e.target.value);
-                  if (seoError) setSeoError(null);
-                }}
-                placeholder={
-                  cleanedFileTopic
-                    ? `Auto: ${cleanedFileTopic}`
-                    : 'Mahakal Ka Tandav - Heavy Bass Hip-Hop'
-                }
+                onChange={(e) => handleMainTopicChange(e.target.value)}
+                placeholder="Type Main Topic (e.g. Mahakal Ka Raudra Roop)"
                 className="w-full px-3 py-2 rounded-lg bg-[#07090F] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00F0FF]"
               />
 
-              {!themeTopic.trim() && cleanedFileTopic && (
-                <p className="text-[11px] text-slate-400 truncate">
-                  Auto-topic from file: <span className="text-slate-200">{cleanedFileTopic}</span>
-                </p>
-              )}
+              {/* Detected Style Badge + Quick-Override Style Pills */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/10 text-slate-200 font-medium">
+                    <span className="text-slate-400">Detected Style:</span>
+                    <span className="text-[#FF8C38]">{detectedStyle}</span>
+                  </span>
+                  {audioAnalysis && (
+                    <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                      {audioAnalysis.bpm} BPM
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {SHIVA_MUSIC_STYLES.map((styleOpt) => {
+                    const active = detectedStyle === styleOpt;
+                    return (
+                      <button
+                        key={styleOpt}
+                        type="button"
+                        onClick={() => handlePickStyle(styleOpt)}
+                        className={`px-2 py-1 rounded-full border text-[10px] font-medium transition-colors cursor-pointer ${
+                          active
+                            ? 'border-[#FF6B00]/60 bg-[#FF6B00]/20 text-[#FF9B4E]'
+                            : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.08] text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {styleOpt}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
               <button
                 type="submit"
@@ -502,20 +636,58 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
 
           {/* 2. Rendered Video Status */}
           <section className="space-y-2.5 pt-3 border-t border-white/10">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-slate-300">Ready Video File</span>
-              {renderedVideo && videoSizeMb && (
+              {isExporting ? (
                 <span className="font-mono text-[11px] text-[#00F0FF] tabular-nums">
-                  {videoSizeMb} MB
+                  {exportProgress}%
                 </span>
-              )}
+              ) : renderedVideo ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-950/80 border border-emerald-500/40 text-[10px] font-semibold text-emerald-300">
+                  Video Ready for YouTube ✓
+                </span>
+              ) : null}
             </div>
 
-            {renderedVideo ? (
-              <div className="p-3 rounded-lg bg-white/[0.04] border border-white/10 space-y-2.5">
-                <div className="flex items-center gap-2 text-xs text-emerald-300">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{renderedVideo.filename}</span>
+            {isExporting ? (
+              <div className="p-3 rounded-lg bg-[#07090F] border border-[#00F0FF]/30 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 text-[#00F0FF] font-medium min-w-0">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    <span className="truncate font-mono tabular-nums">
+                      Auto-Rendering Video: {exportProgress}%...
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onCancelExport}
+                    className="px-2 py-0.5 rounded border border-white/15 bg-white/[0.05] hover:bg-red-500/20 hover:border-red-500/40 text-[10px] text-slate-300 hover:text-red-200 transition-colors cursor-pointer shrink-0"
+                  >
+                    Cancel
+                  </button>
+                </div>
+                <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-[#FF6B00] to-[#00F0FF] transition-all duration-150"
+                    style={{ width: `${Math.max(2, exportProgress)}%` }}
+                  />
+                </div>
+                <p className="text-[10px] text-slate-400">
+                  Rendering quietly in background — play, scrub &amp; edit SEO freely.
+                </p>
+              </div>
+            ) : renderedVideo ? (
+              <div className="p-3 rounded-lg bg-white/[0.04] border border-emerald-500/30 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs text-emerald-300">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{renderedVideo.filename}</span>
+                  </div>
+                  {videoSizeMb && (
+                    <span className="font-mono text-[11px] text-[#00F0FF] tabular-nums shrink-0">
+                      {videoSizeMb} MB
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   <button
@@ -528,7 +700,7 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                   </button>
                   <button
                     type="button"
-                    disabled={!hasAudio || isExporting}
+                    disabled={!hasAudio}
                     onClick={onRenderVideo}
                     className="px-3 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs text-slate-300 hover:text-white disabled:opacity-40 transition-colors cursor-pointer"
                   >
@@ -539,27 +711,16 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
             ) : (
               <div className="p-3 rounded-lg bg-[#07090F] border border-white/10 space-y-2.5">
                 <p className="text-[11px] text-slate-400 leading-relaxed">
-                  Render once to download locally or upload directly to YouTube without re-recording.
+                  Uploading an audio/MP4 file automatically renders in the background, or click below to render manually.
                 </p>
                 <button
                   type="button"
-                  disabled={!hasAudio || isExporting}
+                  disabled={!hasAudio}
                   onClick={onRenderVideo}
                   className="w-full px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/15 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-white flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
-                  {isExporting ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF8C38]" />
-                      <span className="font-mono tabular-nums">
-                        Rendering {exportProgress}%
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <Film className="w-3.5 h-3.5 text-[#FF8C38]" />
-                      <span>Render Video for Upload</span>
-                    </>
-                  )}
+                  <Film className="w-3.5 h-3.5 text-[#FF8C38]" />
+                  <span>Render Video for Upload</span>
                 </button>
               </div>
             )}
@@ -785,10 +946,10 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
 
             <button
               type="button"
-              disabled={isUploading || isExporting}
+              disabled={isUploading}
               onClick={() => void handleUploadToYouTube()}
               className={`w-full px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                renderedVideo && accessToken
+                renderedVideo && accessToken && !isExporting
                   ? 'bg-[#FF6B00] hover:bg-[#FF8124] text-white shadow-[0_0_20px_rgba(255,107,0,0.28)]'
                   : 'bg-[#FF6B00]/35 hover:bg-[#FF6B00]/50 border border-[#FF6B00]/40 text-orange-100'
               }`}
@@ -805,6 +966,18 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                 </>
               )}
             </button>
+
+            {waitingForRenderNotice && isExporting && (
+              <div
+                role="status"
+                className="p-2.5 rounded-lg bg-[#00F0FF]/10 border border-[#00F0FF]/35 flex items-start gap-2 text-[11px] text-[#B8FAFF] leading-relaxed"
+              >
+                <Loader2 className="w-3.5 h-3.5 text-[#00F0FF] animate-spin shrink-0 mt-0.5" />
+                <span>
+                  Finishing video render ({exportProgress}%) — will be ready in a few seconds...
+                </span>
+              </div>
+            )}
 
             {uploadError && (
               <div

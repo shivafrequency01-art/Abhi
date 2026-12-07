@@ -4,10 +4,12 @@ import {
   AiSetupResponse,
   GeometryMotif,
   MoodPresetId,
+  ShivaMusicStyle,
   StudioSettings,
   ThemePalette,
   VisualizerStyle,
 } from '../types/studio';
+import { getPresetForShivaStyle } from './audioStyleDetector';
 
 interface CuratedSongPalette extends ThemePalette {
   suggestedPreset: MoodPresetId;
@@ -139,6 +141,17 @@ const CURATED_PALETTES: CuratedSongPalette[] = [
   },
 ];
 
+export const DEFAULT_MAIN_TOPIC = 'Mahakal Ka Raudra Roop';
+export const DEFAULT_SHIVA_STYLE: ShivaMusicStyle = 'Heavy Bass Trap';
+
+export function buildLiveYouTubeTitle(
+  mainTopic: string,
+  style: ShivaMusicStyle = DEFAULT_SHIVA_STYLE
+): string {
+  const topic = mainTopic.trim() || DEFAULT_MAIN_TOPIC;
+  return `🔱 ${topic} | ${style} | SHIVA FREQUENCY`;
+}
+
 export const SHIVA_MASTER_TAGS: string[] = [
   'Shiva Frequency',
   'The 100 Sounds of Mahadev',
@@ -209,12 +222,12 @@ Har Har Mahadev 🔱`;
 const TITLE_LINE_SUFFIX = '— Official Audio & Visualizer | SHIVA FREQUENCY';
 
 export function formatDescriptionTitleLine(title: string): string {
-  const cleaned = (title || 'SHIVA FREQUENCY')
+  const cleaned = (title || DEFAULT_MAIN_TOPIC)
     .replace(/\s*\|\s*shiva\s+frequency\s*$/i, '')
-    .replace(/^🔱\s*/, '')
+    .replace(/^[🔱🔥⚡🌌🕉️\s]+/, '')
     .replace(/\s*—\s*Official Audio & Visualizer.*$/i, '')
     .trim();
-  const displayTitle = cleaned || 'SHIVA FREQUENCY';
+  const displayTitle = cleaned || DEFAULT_MAIN_TOPIC;
   return `🔱 ${displayTitle} ${TITLE_LINE_SUFFIX}`;
 }
 
@@ -396,10 +409,7 @@ function mergeMasterAndSongTags(rawSongTags: string[], maxChars = 489): string[]
     extraPool.push(cleaned);
   }
 
-  // Pick up to 3 song-specific tags (prefer concise ones first if many)
   const songSpecific = extraPool.slice(0, 3);
-
-  // Start with full Master Tags, then trim tail only if needed to fit 2-3 song-specific tags strictly under 490 chars
   const masterWorking = [...SHIVA_MASTER_TAGS];
   const calcLen = (arr: string[]) => arr.join(', ').length;
 
@@ -423,41 +433,59 @@ function mergeMasterAndSongTags(rawSongTags: string[], maxChars = 489): string[]
   return combined;
 }
 
-function normalizeYouTubeTitle(rawTitle: string, topic: string): string {
-  const requiredSuffix = ' | SHIVA FREQUENCY';
-  let title = (
-    rawTitle || `🔥 ${topic.toUpperCase()} | Heavy Bass Mahakal Trance${requiredSuffix}`
-  )
+function formatViralShivaTitle(
+  topic: string,
+  style: ShivaMusicStyle,
+  rawPowerSubtitle: string,
+  rawFallbackTitle?: string
+): string {
+  const suffix = ' | SHIVA FREQUENCY';
+  const mainCaps = (topic || DEFAULT_MAIN_TOPIC)
+    .replace(/[🔥🔱⚡]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+
+  // Extract a clean power subtitle combining detected style + vibe
+  let subtitle = rawPowerSubtitle
+    .replace(/[🔥🔱]/g, '')
+    .replace(/\|\s*shiva\s+frequency/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Normalize any trailing "| Shiva Frequency" casing to "| SHIVA FREQUENCY"
-  if (/\|\s*shiva\s+frequency\s*$/i.test(title)) {
-    title = title.replace(/\|\s*shiva\s+frequency\s*$/i, requiredSuffix);
-  } else {
-    if (title.length + requiredSuffix.length <= 95) {
-      title = `${title}${requiredSuffix}`;
-    } else {
-      title = `${title.slice(0, 95 - requiredSuffix.length).trim()}${requiredSuffix}`;
+  if (!subtitle && rawFallbackTitle) {
+    const segments = rawFallbackTitle
+      .split('|')
+      .map((s) => s.trim())
+      .filter((s) => s && !/shiva\s+frequency/i.test(s));
+    if (segments.length >= 2) {
+      subtitle = segments[1];
     }
   }
 
-  if (title.length > 95) {
-    const idx = title.lastIndexOf(requiredSuffix);
-    if (idx > 15) {
-      const head = title.slice(0, idx).trim();
-      title = `${head.slice(0, 95 - requiredSuffix.length).trim()}${requiredSuffix}`;
-    } else {
-      title = title.slice(0, 95).trim();
-    }
+  if (!subtitle) {
+    subtitle = `${style} Tandav Resonance`;
+  } else if (!subtitle.toLowerCase().includes(style.toLowerCase().split(' ')[0])) {
+    subtitle = `${style} · ${subtitle}`;
   }
 
-  return title;
+  const prefix = `🔥 ${mainCaps} | `;
+  const maxSubtitleLen = Math.max(12, 100 - prefix.length - suffix.length);
+  if (subtitle.length > maxSubtitleLen) {
+    subtitle = subtitle.slice(0, maxSubtitleLen).trim();
+  }
+
+  const candidate = `${prefix}${subtitle}${suffix}`;
+  if (candidate.length <= 100) return candidate;
+
+  const trimmedMain = mainCaps.slice(0, Math.max(12, 100 - suffix.length - style.length - 6)).trim();
+  return `🔥 ${trimmedMain} | ${style}${suffix}`;
 }
 
 function normalizeProSeoResponse(
   parsed: Record<string, unknown>,
-  fallbackTopic: string
+  fallbackTopic: string,
+  style: ShivaMusicStyle = DEFAULT_SHIVA_STYLE
 ): AiSetupResponse {
   const validPresets: MoodPresetId[] = [
     'tandav-fire',
@@ -467,13 +495,14 @@ function normalizeProSeoResponse(
   ];
   const validVisualizers: VisualizerStyle[] = ['circular', 'bars', 'mirror', 'both'];
 
+  const stylePreset = getPresetForShivaStyle(style);
   const presetId = validPresets.includes(parsed.presetId as MoodPresetId)
     ? (parsed.presetId as MoodPresetId)
-    : 'tandav-fire';
+    : stylePreset.presetId;
 
   const visualizerStyle = validVisualizers.includes(parsed.visualizerStyle as VisualizerStyle)
     ? (parsed.visualizerStyle as VisualizerStyle)
-    : 'both';
+    : stylePreset.visualizerStyle;
 
   const trackTitle = String(parsed.trackTitle || fallbackTopic)
     .toUpperCase()
@@ -481,15 +510,20 @@ function normalizeProSeoResponse(
     .trim()
     .slice(0, 48);
 
-  const youtubeTitle = normalizeYouTubeTitle(String(parsed.youtubeTitle || ''), fallbackTopic);
+  const youtubeTitle = formatViralShivaTitle(
+    fallbackTopic,
+    style,
+    String(parsed.powerSubtitle || ''),
+    String(parsed.youtubeTitle || '')
+  );
 
   const songHook =
     String(parsed.songHook || '').trim() ||
-    `Har dhadkan mein Mahadev ki dhwani, jab ${fallbackTopic} ki resonance rooh tak utarti hai.\nExperience the divine fusion of ancient devotion and heavy cosmic bass on SHIVA FREQUENCY.`;
+    `Har dhadkan mein Mahadev ki dhwani, jab ${fallbackTopic} ki resonance rooh tak utarti hai.\nExperience this ${style} cosmic journey exclusively on SHIVA FREQUENCY.`;
 
   const trackTimestamps =
     String(parsed.trackTimestamps || '').trim() ||
-    `⏱️ Track Timestamps:\n00:00 Intro — Sacred Invocation (${fallbackTopic})\n00:30 Heavy Drop — Cosmic Resonance\n01:45 Climax — Mahadev Frequency`;
+    `⏱️ Track Timestamps:\n00:00 Intro — Sacred Invocation (${fallbackTopic})\n00:30 Drop — ${style} Resonance\n01:45 Climax — Mahadev Frequency`;
 
   const youtubeDescription = buildMasterDescription(youtubeTitle, songHook, trackTimestamps);
 
@@ -503,6 +537,7 @@ function normalizeProSeoResponse(
     presetId,
     trackTitle,
     visualizerStyle,
+    detectedStyle: style,
     youtubeTitle,
     youtubeDescription,
     hashtags: SHIVA_MASTER_HASHTAGS,
@@ -512,23 +547,31 @@ function normalizeProSeoResponse(
 
 export const PRO_SEO_SYSTEM_PROMPT = `You are a viral YouTube Music SEO strategist & devotional cinematic producer for the channel "SHIVA FREQUENCY".`;
 
-export function buildProSeoUserPrompt(topic: string): string {
-  return `Analyze this song topic / title: "${topic}"
+export function buildProSeoUserPrompt(
+  topic: string,
+  style: ShivaMusicStyle = DEFAULT_SHIVA_STYLE
+): string {
+  const mappedPreset = getPresetForShivaStyle(style).presetId;
+  return `Analyze this track:
+- Main Topic: "${topic}"
+- Detected Audio Style: "${style}"
+- Recommended Visual Preset: "${mappedPreset}"
 
-1. Choose the best visual mood preset from these exact IDs:
-- "tandav-fire" (Heavy Bass / Rap / Hip-Hop / Intense Tandav energy)
-- "mahakal-storm" (Aggressive Trap / Dark / Rudra / Kaal Bhairav lightning energy)
-- "kailash-dhyan" (Calm Devotional / Ambient / Om Namah Shivaya / Meditation)
-- "cosmic-neon" (Psytrance / Futuristic / Shiv Shakti / Cosmic space energy)
+1. Confirm or choose the best visual mood preset from these exact IDs:
+- "tandav-fire" (Heavy Bass Trap / Cinematic Tandav Orchestral)
+- "mahakal-storm" (Aggressive Hip-Hop & Rap / Dark Rudra lightning energy)
+- "kailash-dhyan" (432Hz Deep Meditation / Calm Devotional)
+- "cosmic-neon" (Cosmic Psy-Trance / Futuristic space energy)
 
 2. Choose the best audio visualizer style from: "circular", "bars", "mirror", "both".
 
 3. Generate song-specific YouTube SEO fields:
 - trackTitle: Short, impactful uppercase title for the video canvas overlay (2–5 words).
-- youtubeTitle: 60–95 characters total. High-CTR YouTube Music title with power words + 1–2 relevant emojis + ending strictly with "| SHIVA FREQUENCY" (e.g. "🔥 GOONJA BRAHMNAAD | Heavy Bass Mahakal Tandav Trance | SHIVA FREQUENCY").
-- songHook: Exactly 2 energetic/emotional lines (Hinglish + English mix) tailored specifically to "${topic}" (no timestamps or hashtags here).
-- trackTimestamps: Clean 3–4 track timestamp lines tailored to "${topic}" (e.g. "00:00 Intro — ...\\n00:30 Bass Drop — ...\\n01:30 Cosmic Climax — ...").
-- youtubeTags: Exactly 2–3 concise song-specific search keywords tailored to "${topic}" (plain phrases without #, distinct from generic Shiva tags).`;
+- powerSubtitle: A punchy 3–6 word style & power subtitle incorporating "${style}" (e.g. "${style} Tandav Vibration").
+- youtubeTitle: Strictly formatted as "🔥 ${topic.toUpperCase()} | {Detected Style & Power Subtitle} | SHIVA FREQUENCY" (under 95 chars).
+- songHook: Exactly 2 energetic/emotional lines (Hinglish + English mix) tailored specifically to "${topic}" and "${style}".
+- trackTimestamps: Clean 3–4 track timestamp lines tailored to "${topic}" starting with 00:00.
+- youtubeTags: Exactly 2–3 concise song-specific search keywords tailored to "${topic}" (plain phrases without #).`;
 }
 
 const PRIMARY_GEMINI_MODEL = 'gemini-3.7-flash';
@@ -554,20 +597,18 @@ function isModelNotFoundError(err: unknown): boolean {
 
 export async function generateProYouTubeSeo(options: {
   topic: string;
+  style?: ShivaMusicStyle;
   userApiKey?: string;
 }): Promise<AiSetupResponse> {
-  const cleanTopic = options.topic.trim();
-  if (!cleanTopic) {
-    throw new Error('Please enter a song theme or upload an audio/video file first.');
-  }
-
+  const cleanTopic = options.topic.trim() || DEFAULT_MAIN_TOPIC;
+  const style = options.style || DEFAULT_SHIVA_STYLE;
   const clientApiKey = resolveClientGeminiKey(options.userApiKey);
 
   if (clientApiKey) {
     try {
       const ai = new GoogleGenAI({ apiKey: clientApiKey });
       const requestBase = {
-        contents: buildProSeoUserPrompt(cleanTopic),
+        contents: buildProSeoUserPrompt(cleanTopic, style),
         config: {
           systemInstruction: PRO_SEO_SYSTEM_PROMPT,
           responseMimeType: 'application/json',
@@ -587,10 +628,14 @@ export async function generateProYouTubeSeo(options: {
                 type: Type.STRING,
                 description: 'One of: circular, bars, mirror, both',
               },
+              powerSubtitle: {
+                type: Type.STRING,
+                description: `Short 3-6 word power subtitle including "${style}".`,
+              },
               youtubeTitle: {
                 type: Type.STRING,
                 description:
-                  '60-95 char high-CTR YouTube Music title with 1-2 emojis ending with "| SHIVA FREQUENCY".',
+                  'Strict format: "🔥 MAIN TOPIC IN CAPS | Detected Style & Power Subtitle | SHIVA FREQUENCY".',
               },
               songHook: {
                 type: Type.STRING,
@@ -613,6 +658,7 @@ export async function generateProYouTubeSeo(options: {
               'presetId',
               'trackTitle',
               'visualizerStyle',
+              'powerSubtitle',
               'youtubeTitle',
               'songHook',
               'trackTimestamps',
@@ -644,7 +690,7 @@ export async function generateProYouTubeSeo(options: {
       }
 
       const parsed = JSON.parse(rawText) as Record<string, unknown>;
-      return normalizeProSeoResponse(parsed, cleanTopic);
+      return normalizeProSeoResponse(parsed, cleanTopic, style);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gemini API request failed.';
       if (/api key|403|401|permission/i.test(msg)) {
@@ -661,7 +707,7 @@ export async function generateProYouTubeSeo(options: {
     const res = await fetch('/api/ai-setup', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ theme: cleanTopic }),
+      body: JSON.stringify({ theme: cleanTopic, style }),
     });
 
     const contentType = res.headers.get('content-type') || '';
@@ -685,7 +731,7 @@ export async function generateProYouTubeSeo(options: {
       throw new Error(serverErr || `SEO generation failed (${res.status}).`);
     }
 
-    return normalizeProSeoResponse(data, cleanTopic);
+    return normalizeProSeoResponse(data, cleanTopic, style);
   } catch (err) {
     if (err instanceof Error) {
       if (err.message.includes('Failed to fetch')) {

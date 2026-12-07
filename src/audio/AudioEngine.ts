@@ -1,4 +1,8 @@
-import { AudioMetrics } from '../types/studio';
+import { AudioMetrics, AudioStyleAnalysis } from '../types/studio';
+import {
+  analyzeAudioStyleFromBuffer,
+  detectStyleFromFilenameFallback,
+} from '../utils/audioStyleDetector';
 
 export type AudioSourceMode = 'none' | 'file' | 'demo';
 
@@ -21,6 +25,7 @@ export class AudioEngine {
   private mediaSource: MediaElementAudioSourceNode | null = null;
   private objectUrl: string | null = null;
   private currentFile: File | null = null;
+  private cachedAudioBuffer: AudioBuffer | null = null;
   private playPromise: Promise<void> | null = null;
   private actionToken = 0;
 
@@ -151,6 +156,7 @@ export class AudioEngine {
     const url = URL.createObjectURL(file);
     this.objectUrl = url;
     this.currentFile = file;
+    this.cachedAudioBuffer = null;
     this.mode = 'file';
 
     return new Promise<{ duration: number; hasVideo: boolean }>((resolve, reject) => {
@@ -193,25 +199,66 @@ export class AudioEngine {
     return this.mode === 'file' ? this.objectUrl : null;
   }
 
+  public getCurrentFile(): File | null {
+    return this.mode === 'file' ? this.currentFile : null;
+  }
+
   public async activateDemoMode(): Promise<number> {
     ++this.actionToken;
     this.ensureContext();
     await this.safePauseMediaElement();
     this.stopDemoNodes();
     this.currentFile = null;
+    this.cachedAudioBuffer = null;
     this.mode = 'demo';
     this.demoPlaying = false;
     this.demoStartOffset = 0;
     return DEMO_DURATION_SEC;
   }
 
-  public async getExportAudioBuffer(): Promise<AudioBuffer> {
-    const ctx = this.ensureContext();
-    if (this.mode === 'file' && this.currentFile) {
-      const arrayBuf = await this.currentFile.arrayBuffer();
-      return await ctx.decodeAudioData(arrayBuf);
+  public async getExportAudioBuffer(
+    fileSnapshot?: File | null,
+    signal?: AbortSignal
+  ): Promise<AudioBuffer> {
+    if (signal?.aborted) {
+      throw new Error('Export cancelled.');
     }
+
+    const targetFile = fileSnapshot ?? (this.mode === 'file' ? this.currentFile : null);
+    if (targetFile) {
+      if (!fileSnapshot && this.cachedAudioBuffer) {
+        return this.cachedAudioBuffer;
+      }
+
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const isolatedCtx = new AudioCtx();
+      try {
+        const arrayBuf = await targetFile.arrayBuffer();
+        if (signal?.aborted) {
+          throw new Error('Export cancelled.');
+        }
+        const decoded = await isolatedCtx.decodeAudioData(arrayBuf);
+        if (!fileSnapshot || fileSnapshot === this.currentFile) {
+          this.cachedAudioBuffer = decoded;
+        }
+        return decoded;
+      } catch (err) {
+        if (err instanceof Error && err.message === 'Export cancelled.') {
+          throw err;
+        }
+        // Fallback: extract audio via a dedicated isolated hidden <video> element & AudioContext
+        return await this.extractAudioViaIsolatedMediaElement(targetFile, isolatedCtx, signal);
+      } finally {
+        isolatedCtx.close().catch(() => {});
+      }
+    }
+
     if (this.mode === 'demo') {
+      if (this.cachedAudioBuffer) {
+        return this.cachedAudioBuffer;
+      }
       const sampleRate = 48000;
       const offline = new OfflineAudioContext(2, Math.floor(sampleRate * DEMO_DURATION_SEC), sampleRate);
       const offlineNoise = this.createNoiseBuffer(offline);
@@ -219,9 +266,110 @@ export class AudioEngine {
       for (let step = 0; step < TOTAL_SIXTEENTHS; step++) {
         this.scheduleTandavStepOn(offline, offline.destination, offlineNoise, step, step * SIXTEENTH_SEC);
       }
-      return await offline.startRendering();
+      const rendered = await offline.startRendering();
+      this.cachedAudioBuffer = rendered;
+      return rendered;
     }
     throw new Error('Please load an audio/MP4 track or Demo Beat first.');
+  }
+
+  private async extractAudioViaIsolatedMediaElement(
+    file: File,
+    isolatedCtx: AudioContext,
+    signal?: AbortSignal
+  ): Promise<AudioBuffer> {
+    const isolatedUrl = URL.createObjectURL(file);
+    const hiddenEl = document.createElement('video');
+    hiddenEl.preload = 'auto';
+    hiddenEl.playsInline = true;
+    hiddenEl.muted = false;
+    hiddenEl.volume = 1;
+    hiddenEl.style.display = 'none';
+    document.body.appendChild(hiddenEl);
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onLoaded = () => {
+          cleanup();
+          resolve();
+        };
+        const onError = () => {
+          cleanup();
+          reject(new Error('Could not decode audio track from uploaded file.'));
+        };
+        const onAbort = () => {
+          cleanup();
+          reject(new Error('Export cancelled.'));
+        };
+        const cleanup = () => {
+          hiddenEl.removeEventListener('loadedmetadata', onLoaded);
+          hiddenEl.removeEventListener('error', onError);
+          signal?.removeEventListener('abort', onAbort);
+        };
+        hiddenEl.addEventListener('loadedmetadata', onLoaded);
+        hiddenEl.addEventListener('error', onError);
+        signal?.addEventListener('abort', onAbort);
+        hiddenEl.src = isolatedUrl;
+        hiddenEl.load();
+      });
+
+      if (signal?.aborted) throw new Error('Export cancelled.');
+      if (isolatedCtx.state === 'suspended') {
+        await isolatedCtx.resume();
+      }
+
+      const source = isolatedCtx.createMediaElementSource(hiddenEl);
+      const dest = isolatedCtx.createMediaStreamDestination();
+      source.connect(dest);
+
+      const chunks: Blob[] = [];
+      const recorder = new MediaRecorder(dest.stream);
+      const recordedBlob = await new Promise<Blob>((resolve, reject) => {
+        recorder.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) chunks.push(e.data);
+        };
+        recorder.onerror = () => reject(new Error('Audio extraction stream failed.'));
+        recorder.onstop = () => resolve(new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }));
+
+        const stopHandler = () => {
+          if (recorder.state !== 'inactive') recorder.stop();
+        };
+        hiddenEl.addEventListener('ended', stopHandler, { once: true });
+        signal?.addEventListener(
+          'abort',
+          () => {
+            stopHandler();
+            reject(new Error('Export cancelled.'));
+          },
+          { once: true }
+        );
+
+        recorder.start(250);
+        hiddenEl.play().catch((err) => {
+          stopHandler();
+          reject(err);
+        });
+      });
+
+      if (signal?.aborted) throw new Error('Export cancelled.');
+      const buf = await recordedBlob.arrayBuffer();
+      return await isolatedCtx.decodeAudioData(buf);
+    } finally {
+      hiddenEl.pause();
+      hiddenEl.removeAttribute('src');
+      hiddenEl.load();
+      hiddenEl.remove();
+      URL.revokeObjectURL(isolatedUrl);
+    }
+  }
+
+  public async analyzeStyle(songNameHint = ''): Promise<AudioStyleAnalysis> {
+    try {
+      const buffer = await this.getExportAudioBuffer();
+      return await analyzeAudioStyleFromBuffer(buffer, songNameHint);
+    } catch {
+      return detectStyleFromFilenameFallback(songNameHint);
+    }
   }
 
   public async play(): Promise<void> {
@@ -678,6 +826,8 @@ export class AudioEngine {
   public dispose(): void {
     ++this.actionToken;
     this.stopDemoNodes();
+    this.cachedAudioBuffer = null;
+    this.currentFile = null;
     const el = this.mediaElement;
     this.mediaElement = null;
 

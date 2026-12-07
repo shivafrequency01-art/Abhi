@@ -97,8 +97,7 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
           <button
             type="button"
             onClick={onOpenAiModal}
-            disabled={isExporting}
-            className="w-full px-4 py-2.5 rounded-lg border border-[#00F0FF]/35 bg-[#00F0FF]/10 hover:bg-[#00F0FF]/18 disabled:opacity-45 text-sm font-medium text-[#00F0FF] flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="w-full px-4 py-2.5 rounded-lg border border-[#00F0FF]/35 bg-[#00F0FF]/10 hover:bg-[#00F0FF]/18 text-sm font-medium text-[#00F0FF] flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Sparkles className="w-4 h-4" />
             <span>AI Auto-Setup & YouTube SEO</span>
@@ -123,9 +122,8 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
             <div className="space-y-2">
               <button
                 type="button"
-                disabled={isExporting}
                 onClick={() => audioInputRef.current?.click()}
-                className="w-full px-3.5 py-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] disabled:opacity-45 border border-white/10 text-left flex items-center gap-3 transition-colors cursor-pointer"
+                className="w-full px-3.5 py-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/10 text-left flex items-center gap-3 transition-colors cursor-pointer"
               >
                 <Music className="w-4 h-4 text-[#FF6B00] shrink-0" />
                 <div className="min-w-0 flex-1">
@@ -142,9 +140,8 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
 
               <button
                 type="button"
-                disabled={isExporting}
                 onClick={onPlayDemoBeat}
-                className="w-full px-3.5 py-2 rounded-lg border border-[#FF6B00]/35 bg-[#FF6B00]/10 hover:bg-[#FF6B00]/20 disabled:opacity-45 text-xs font-semibold text-[#FF8C38] flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+                className="w-full px-3.5 py-2 rounded-lg border border-[#FF6B00]/35 bg-[#FF6B00]/10 hover:bg-[#FF6B00]/20 text-xs font-semibold text-[#FF8C38] flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
               >
                 <Flame className="w-3.5 h-3.5" />
                 <span>Play Demo Tandav Beat</span>
@@ -271,9 +268,8 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
                   <button
                     key={ratio}
                     type="button"
-                    disabled={isExporting}
                     onClick={() => onUpdateSettings({ aspectRatio: ratio })}
-                    className={`px-3 py-2 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                    className={`px-3 py-2 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
                       active
                         ? 'bg-white/12 text-white border border-white/15'
                         : 'text-slate-400 hover:text-white'
@@ -302,9 +298,8 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
                   <button
                     key={q.id}
                     type="button"
-                    disabled={isExporting}
                     onClick={() => onUpdateSettings({ exportQuality: q.id })}
-                    className={`px-3 py-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                    className={`px-3 py-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                       active
                         ? 'bg-[#00F0FF]/15 text-[#00F0FF] border border-[#00F0FF]/35'
                         : 'text-slate-400 hover:text-white'
@@ -315,6 +310,11 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
                 );
               })}
             </div>
+            {isExporting && (
+              <p className="text-[10px] text-slate-400">
+                Background render running — format changes apply on next render.
+              </p>
+            )}
           </section>
 
           {/* Song Color & Animation Theme */}

@@ -54,7 +54,7 @@ export const TransportBar: React.FC<TransportBarProps> = ({
           <button
             type="button"
             onClick={onTogglePlay}
-            disabled={!hasAudio || isExporting}
+            disabled={!hasAudio}
             aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
             className="w-10 h-10 rounded-lg bg-white/10 hover:bg-white/15 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center text-white transition-colors shrink-0 cursor-pointer"
           >
@@ -72,7 +72,7 @@ export const TransportBar: React.FC<TransportBarProps> = ({
               max={duration > 0 ? duration : 1}
               step={0.05}
               value={Math.min(currentTime, duration || 1)}
-              disabled={!hasAudio || isExporting}
+              disabled={!hasAudio}
               onChange={(e) => onSeek(Number(e.target.value))}
               aria-label="Audio seek timeline"
               className="studio-slider studio-slider-cyan flex-1 min-w-[80px] disabled:opacity-40"
@@ -112,12 +112,12 @@ export const TransportBar: React.FC<TransportBarProps> = ({
             <div className="flex items-center gap-2">
               <div className="px-4 py-2.5 rounded-lg bg-[#FF6B00]/20 border border-[#FF6B00]/50 text-xs sm:text-sm font-semibold text-white flex items-center gap-2 font-mono tabular-nums whitespace-nowrap shrink-0">
                 <Loader2 className="w-4 h-4 animate-spin text-[#FF8C38]" />
-                <span>Downloading {exportProgress}%</span>
+                <span>Rendering {exportProgress}%</span>
               </div>
               <button
                 type="button"
                 onClick={onCancelExport}
-                aria-label="Cancel download"
+                aria-label="Cancel background video render"
                 className="p-2.5 rounded-lg bg-white/10 hover:bg-red-500/20 border border-white/10 hover:border-red-500/40 text-slate-300 hover:text-red-200 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
