@@ -43,8 +43,8 @@ async function startServer() {
 
       const response = await ai.models.generateContent({
         model: 'gemini-2.5-flash',
-        contents: `You are an expert devotional & cinematic music video producer and YouTube growth strategist for the channel "SHIVA FREQUENCY".
-Analyze this song name or Shiv Puran theme: "${theme}"
+        contents: `You are a viral YouTube Music SEO strategist & devotional cinematic producer for the channel "SHIVA FREQUENCY".
+Analyze this song topic / title: "${theme}"
 
 Choose the single best visual mood preset from these exact IDs:
 - "tandav-fire" (Heavy Bass / Rap / Hip-Hop / Intense Tandav energy)
@@ -58,12 +58,17 @@ Choose the best audio visualizer style from these exact values:
 - "mirror"
 - "both"
 
-Provide:
+Generate viral-ready YouTube Music SEO metadata:
 - trackTitle: Crisp uppercase Track Title for the video canvas overlay (2-5 impactful words).
-- youtubeTitle: High-CTR YouTube Title (under 95 chars).
-- youtubeDescription: Engaging Hinglish/English YouTube description including a timestamps placeholder (e.g. 00:00 Intro / Mantra Awakening, 00:30 Bass Drop / Main Frequency) and #ShivaFrequency hashtags.
-- hashtags: 8-12 targeted hashtags starting with #.
-- youtubeTags: Array of 12-15 high-volume YouTube search tags (plain keywords without #).`,
+- youtubeTitle: 60-95 characters total. High-CTR YouTube Music title with power words + 1-2 relevant emojis + ending with "| Shiva Frequency" (e.g. "🔥 GOONJA BRAHMNAAD | Heavy Bass Mahakal Tandav Trance | Shiva Frequency").
+- youtubeDescription: Full structured description containing:
+  1) 2-line emotional/energetic Hinglish + English hook
+  2) Track vibe & headphones recommendation
+  3) Clean timestamps (00:00 Intro, 00:30 Bass Drop, 01:30 Climax)
+  4) Subscribe & Bell CTA for SHIVA FREQUENCY
+  5) 6-8 targeted hashtags at the bottom (#ShivaFrequency #Mahakal #HarHarMahadev ...)
+- hashtags: 6-8 targeted hashtags starting with #.
+- youtubeTags: 15-20 high-search Hindi/Hinglish and English keywords (plain phrases without #), keeping total comma-separated length strictly under 480 characters.`,
         config: {
           responseMimeType: 'application/json',
           responseSchema: {
@@ -84,21 +89,24 @@ Provide:
               },
               youtubeTitle: {
                 type: Type.STRING,
-                description: 'High-CTR YouTube video title under 95 characters.',
+                description:
+                  '60-95 char high-CTR YouTube Music title with 1-2 emojis ending with "| Shiva Frequency".',
               },
               youtubeDescription: {
                 type: Type.STRING,
-                description: 'Engaging Hinglish/English YouTube description with timestamps placeholder and #ShivaFrequency hashtags.',
+                description:
+                  'Structured Hinglish/English description with hook, headphones rec, timestamps, SHIVA FREQUENCY CTA, and 6-8 hashtags.',
               },
               hashtags: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
-                description: 'List of YouTube hashtags starting with #.',
+                description: 'List of 6-8 YouTube hashtags starting with #.',
               },
               youtubeTags: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
-                description: 'Array of 12-15 high-volume YouTube keyword tags.',
+                description:
+                  'Array of 15-20 Hindi/Hinglish and English search tags under 480 characters total.',
               },
             },
             required: [

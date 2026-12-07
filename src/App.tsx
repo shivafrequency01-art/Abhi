@@ -835,6 +835,7 @@ export default function App() {
         <YouTubeStudioPanel
           isOpen={rightPanelOpen}
           hasAudio={hasAudio}
+          audioFileName={audioFileName}
           isExporting={isExporting}
           exportProgress={exportProgress}
           renderedVideo={renderedVideo}

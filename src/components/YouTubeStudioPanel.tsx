@@ -11,9 +11,16 @@ import {
   KeyRound,
   Film,
   X,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import { AiSetupResponse } from '../types/studio';
 import { MOOD_PRESETS } from '../presets/moodPresets';
+import {
+  cleanSongFilename,
+  generateProYouTubeSeo,
+  resolveClientGeminiKey,
+} from '../utils/songThemeGenerator';
 import {
   isGoogleIdentityReady,
   isInsideIframe,
@@ -32,6 +39,7 @@ export interface RenderedVideoAsset {
 interface YouTubeStudioPanelProps {
   isOpen: boolean;
   hasAudio: boolean;
+  audioFileName: string | null;
   isExporting: boolean;
   exportProgress: number;
   renderedVideo: RenderedVideoAsset | null;
@@ -44,11 +52,13 @@ interface YouTubeStudioPanelProps {
 }
 
 const YT_CLIENT_ID_STORAGE_KEY = 'shiva_freq_yt_client_id';
+const GEMINI_API_KEY_STORAGE_KEY = 'shiva_freq_gemini_api_key';
 
 export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
   ({
     isOpen,
     hasAudio,
+    audioFileName,
     isExporting,
     exportProgress,
     renderedVideo,
@@ -62,6 +72,25 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
     const [themeTopic, setThemeTopic] = useState('');
     const [seoLoading, setSeoLoading] = useState(false);
     const [seoSummary, setSeoSummary] = useState<string | null>(null);
+    const [seoError, setSeoError] = useState<string | null>(null);
+    const [seoUpdated, setSeoUpdated] = useState(false);
+
+    const [geminiApiKey, setGeminiApiKey] = useState(() => {
+      try {
+        return localStorage.getItem(GEMINI_API_KEY_STORAGE_KEY) || '';
+      } catch {
+        return '';
+      }
+    });
+    const [geminiKeyDraft, setGeminiKeyDraft] = useState(() => {
+      try {
+        return localStorage.getItem(GEMINI_API_KEY_STORAGE_KEY) || '';
+      } catch {
+        return '';
+      }
+    });
+    const [geminiKeyOpen, setGeminiKeyOpen] = useState(false);
+    const [geminiKeySavedNotice, setGeminiKeySavedNotice] = useState(false);
 
     const [clientId, setClientId] = useState(() => {
       try {
@@ -124,6 +153,11 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
     }, [defaultTitle]);
 
     useEffect(() => {
+      setSeoUpdated(false);
+      setSeoError(null);
+    }, [audioFileName]);
+
+    useEffect(() => {
       try {
         localStorage.setItem(YT_CLIENT_ID_STORAGE_KEY, clientId);
       } catch {
@@ -133,27 +167,46 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
 
     if (!isOpen) return null;
 
+    const cleanedFileTopic = cleanSongFilename(audioFileName || defaultTitle);
+    const hasConfiguredClientGeminiKey = Boolean(resolveClientGeminiKey(geminiApiKey));
+
+    const handleSaveGeminiKey = () => {
+      const trimmed = geminiKeyDraft.trim();
+      setGeminiApiKey(trimmed);
+      try {
+        if (trimmed) {
+          localStorage.setItem(GEMINI_API_KEY_STORAGE_KEY, trimmed);
+        } else {
+          localStorage.removeItem(GEMINI_API_KEY_STORAGE_KEY);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      setSeoError(null);
+      setGeminiKeySavedNotice(true);
+      window.setTimeout(() => setGeminiKeySavedNotice(false), 2500);
+    };
+
     const handleGenerateSeo = async (e: React.FormEvent) => {
       e.preventDefault();
-      const query = (themeTopic || defaultTitle).trim();
+      setSeoError(null);
+      setSeoUpdated(false);
+
+      const query = themeTopic.trim() || cleanedFileTopic;
       if (!query) {
-        onNotify('error', 'Enter a song theme or topic for Gemini SEO.');
+        const msg = 'Enter a song theme or upload a track first.';
+        setSeoError(msg);
+        onNotify('error', msg);
         return;
       }
 
       setSeoLoading(true);
       try {
-        const res = await fetch('/api/ai-setup', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ theme: query }),
+        const setup = await generateProYouTubeSeo({
+          topic: query,
+          userApiKey: geminiApiKey,
         });
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data?.error || 'Failed to generate YouTube SEO.');
-        }
 
-        const setup = data as AiSetupResponse;
         onApplyAiSetup(setup);
 
         const hashtagsLine = setup.hashtags?.length ? `\n\n${setup.hashtags.join(' ')}` : '';
@@ -171,9 +224,17 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
 
         const presetName = MOOD_PRESETS[setup.presetId]?.name ?? setup.presetId;
         setSeoSummary(`${presetName} · ${setup.trackTitle}`);
-        onNotify('success', `Applied ${presetName} preset and populated YouTube SEO.`);
+        setSeoUpdated(true);
+        setSeoError(null);
+        onNotify('success', `SEO Updated! Applied ${presetName} preset.`);
       } catch (err) {
-        onNotify('error', err instanceof Error ? err.message : 'Gemini SEO request failed.');
+        const msg = err instanceof Error ? err.message : 'Gemini SEO request failed.';
+        setSeoError(msg);
+        setSeoUpdated(false);
+        if (msg.toLowerCase().includes('api key')) {
+          setGeminiKeyOpen(true);
+        }
+        onNotify('error', msg);
       } finally {
         setSeoLoading(false);
       }
@@ -303,17 +364,40 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
           {/* 1. Gemini Auto-SEO & Preset */}
           <section className="space-y-3 pt-3 border-t border-white/10">
             <form onSubmit={handleGenerateSeo} className="space-y-2.5">
-              <label htmlFor="yt-theme-topic" className="block text-xs font-medium text-slate-300">
-                Song Theme / Topic
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="yt-theme-topic" className="block text-xs font-medium text-slate-300">
+                  Song Theme / Topic
+                </label>
+                {seoUpdated && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-950/80 border border-emerald-500/40 text-[10px] font-semibold text-emerald-300">
+                    <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                    <span>SEO Updated!</span>
+                  </span>
+                )}
+              </div>
+
               <input
                 id="yt-theme-topic"
                 type="text"
                 value={themeTopic}
-                onChange={(e) => setThemeTopic(e.target.value)}
-                placeholder="Mahakal Ka Tandav - Heavy Bass Hip-Hop"
+                onChange={(e) => {
+                  setThemeTopic(e.target.value);
+                  if (seoError) setSeoError(null);
+                }}
+                placeholder={
+                  cleanedFileTopic
+                    ? `Auto: ${cleanedFileTopic}`
+                    : 'Mahakal Ka Tandav - Heavy Bass Hip-Hop'
+                }
                 className="w-full px-3 py-2 rounded-lg bg-[#07090F] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00F0FF]"
               />
+
+              {!themeTopic.trim() && cleanedFileTopic && (
+                <p className="text-[11px] text-slate-400 truncate">
+                  Auto-topic from file: <span className="text-slate-200">{cleanedFileTopic}</span>
+                </p>
+              )}
+
               <button
                 type="submit"
                 disabled={seoLoading}
@@ -322,7 +406,7 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                 {seoLoading ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Generating SEO & Preset...</span>
+                    <span>Generating Viral SEO...</span>
                   </>
                 ) : (
                   <>
@@ -333,11 +417,79 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
               </button>
             </form>
 
-            {seoSummary && (
+            {seoError && (
+              <div
+                role="alert"
+                className="p-2.5 rounded-lg bg-red-950/75 border border-red-500/45 flex items-start gap-2 text-[11px] text-red-200 leading-relaxed"
+              >
+                <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+                <span>{seoError}</span>
+              </div>
+            )}
+
+            {seoSummary && !seoError && (
               <p className="text-[11px] text-slate-400 truncate">
                 Applied <span className="text-[#00F0FF]">·</span> {seoSummary}
               </p>
             )}
+
+            {/* Collapsible Gemini API Key Fallback (for Vercel / static deploys) */}
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setGeminiKeyOpen((v) => !v)}
+                className="w-full flex items-center justify-between text-[11px] text-slate-400 hover:text-slate-200 py-1 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-1.5">
+                  {geminiKeyOpen ? (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  )}
+                  <span>Gemini API Key (Vercel / Custom)</span>
+                </span>
+                <span
+                  className={
+                    hasConfiguredClientGeminiKey ? 'text-emerald-400 font-medium' : 'text-slate-500'
+                  }
+                >
+                  {geminiApiKey.trim()
+                    ? 'Saved'
+                    : hasConfiguredClientGeminiKey
+                      ? 'Env Active'
+                      : 'Optional'}
+                </span>
+              </button>
+
+              {geminiKeyOpen && (
+                <div className="mt-1.5 p-2.5 rounded-lg bg-[#07090F] border border-white/10 space-y-2">
+                  <p className="text-[10px] text-slate-400 leading-relaxed">
+                    Calls Gemini directly from browser (no backend needed on Vercel). Saved locally
+                    in your browser.
+                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="password"
+                      value={geminiKeyDraft}
+                      onChange={(e) => setGeminiKeyDraft(e.target.value)}
+                      placeholder="AIzaSy..."
+                      aria-label="Gemini API Key"
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md bg-[#0A0E18] border border-white/15 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-[#00F0FF]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveGeminiKey}
+                      className="px-2.5 py-1.5 rounded-md bg-[#00F0FF]/15 hover:bg-[#00F0FF]/25 border border-[#00F0FF]/35 text-[11px] font-semibold text-[#00F0FF] shrink-0 cursor-pointer"
+                    >
+                      Save
+                    </button>
+                  </div>
+                  {geminiKeySavedNotice && (
+                    <p className="text-[10px] text-emerald-400">Gemini API key saved locally.</p>
+                  )}
+                </div>
+              )}
+            </div>
           </section>
 
           {/* 2. Rendered Video Status */}
@@ -549,9 +701,18 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
             </div>
 
             <div>
-              <label htmlFor="yt-tags-input" className="block text-[11px] text-slate-400 mb-1">
-                Tags (comma-separated)
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label htmlFor="yt-tags-input" className="block text-[11px] text-slate-400">
+                  Tags (comma-separated)
+                </label>
+                <span
+                  className={`font-mono text-[10px] tabular-nums ${
+                    ytTagsText.length > 480 ? 'text-red-400' : 'text-slate-500'
+                  }`}
+                >
+                  {ytTagsText.length}/480
+                </span>
+              </div>
               <input
                 id="yt-tags-input"
                 type="text"

@@ -1,5 +1,7 @@
+import { GoogleGenAI, Type } from '@google/genai';
 import { MOOD_PRESETS } from '../presets/moodPresets';
 import {
+  AiSetupResponse,
   GeometryMotif,
   MoodPresetId,
   StudioSettings,
@@ -213,4 +215,363 @@ export function generateThemeForSong(
     enableChromaticDrop: true,
     enableReactiveFrame: true,
   };
+}
+
+/**
+ * Cleans uploaded filenames or raw strings into a crisp, properly capitalized topic.
+ * e.g. "goonja_bhramhanaad.mp4" -> "Goonja Bhramhanaad"
+ */
+export function cleanSongFilename(raw: string): string {
+  if (!raw) return '';
+  const withoutExt = raw.trim().replace(/\.[^/.]+$/, '');
+  const spaced = withoutExt
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!spaced) return '';
+
+  return spaced
+    .split(' ')
+    .map((word) => {
+      if (!word) return '';
+      if (/^\d+$/.test(word)) return word;
+      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    })
+    .filter(Boolean)
+    .join(' ');
+}
+
+export function resolveClientGeminiKey(userSavedKey?: string): string {
+  const manual = userSavedKey?.trim() || '';
+  if (manual && manual !== 'MY_GEMINI_API_KEY') return manual;
+
+  const viteEnv =
+    typeof import.meta !== 'undefined'
+      ? (import.meta as { env?: Record<string, string | undefined> }).env
+      : undefined;
+  const viteKey = viteEnv?.VITE_GEMINI_API_KEY?.trim() || '';
+  if (viteKey && viteKey !== 'MY_GEMINI_API_KEY') return viteKey;
+
+  const procEnv = (
+    globalThis as { process?: { env?: Record<string, string | undefined> } }
+  ).process?.env;
+  const procKey = procEnv?.GEMINI_API_KEY?.trim() || '';
+  if (procKey && procKey !== 'MY_GEMINI_API_KEY') return procKey;
+
+  return '';
+}
+
+const DEFAULT_FALLBACK_TAGS = [
+  'Shiva Frequency',
+  'Mahakal Tandav Bass',
+  'Shiv Tandav Song',
+  'Har Har Mahadev',
+  'Bholenath DJ Remix',
+  'Om Namah Shivaya',
+  'Shiv Bhajan Bass',
+  'Mahadev Trance',
+  'Devotional EDM',
+  'Shivratri Special Song',
+  'Rudra Tandav',
+  'Agni Tandav Beat',
+  'Shiva Meditation Music',
+  'Mahakal Status Song',
+  'Indian Psytrance',
+  'Lord Shiva Music',
+];
+
+function fitTagsUnderLimit(rawTags: string[], maxChars = 475, maxCount = 20): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  let runningLength = 0;
+
+  const tryPush = (candidate: string) => {
+    if (result.length >= maxCount) return;
+    const cleaned = candidate.replace(/^#+/, '').replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!cleaned) return;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) return;
+
+    const addedLen = result.length === 0 ? cleaned.length : cleaned.length + 2; // ", "
+    if (runningLength + addedLen > maxChars) return;
+
+    seen.add(key);
+    result.push(cleaned);
+    runningLength += addedLen;
+  };
+
+  for (const tag of rawTags) {
+    tryPush(tag);
+  }
+  if (result.length < 15) {
+    for (const fallback of DEFAULT_FALLBACK_TAGS) {
+      tryPush(fallback);
+      if (result.length >= 16) break;
+    }
+  }
+
+  return result;
+}
+
+function normalizeYouTubeTitle(rawTitle: string, topic: string): string {
+  let title = (rawTitle || `🔥 ${topic.toUpperCase()} | Heavy Bass Mahakal Trance | Shiva Frequency`)
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!/shiva frequency/i.test(title)) {
+    const suffix = ' | Shiva Frequency';
+    if (title.length + suffix.length <= 95) {
+      title = `${title}${suffix}`;
+    } else {
+      title = `${title.slice(0, 95 - suffix.length).trim()}${suffix}`;
+    }
+  }
+
+  if (title.length > 95) {
+    const idx = title.toLowerCase().lastIndexOf('| shiva frequency');
+    if (idx > 20) {
+      const suffix = ' | Shiva Frequency';
+      const head = title.slice(0, idx).trim();
+      title = `${head.slice(0, 95 - suffix.length).trim()}${suffix}`;
+    } else {
+      title = title.slice(0, 95).trim();
+    }
+  }
+
+  return title;
+}
+
+function normalizeProSeoResponse(
+  parsed: Record<string, unknown>,
+  fallbackTopic: string
+): AiSetupResponse {
+  const validPresets: MoodPresetId[] = [
+    'tandav-fire',
+    'mahakal-storm',
+    'kailash-dhyan',
+    'cosmic-neon',
+  ];
+  const validVisualizers: VisualizerStyle[] = ['circular', 'bars', 'mirror', 'both'];
+
+  const presetId = validPresets.includes(parsed.presetId as MoodPresetId)
+    ? (parsed.presetId as MoodPresetId)
+    : 'tandav-fire';
+
+  const visualizerStyle = validVisualizers.includes(parsed.visualizerStyle as VisualizerStyle)
+    ? (parsed.visualizerStyle as VisualizerStyle)
+    : 'both';
+
+  const trackTitle = String(parsed.trackTitle || fallbackTopic)
+    .toUpperCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 48);
+
+  const youtubeTitle = normalizeYouTubeTitle(String(parsed.youtubeTitle || ''), fallbackTopic);
+
+  const rawHashtags = Array.isArray(parsed.hashtags)
+    ? parsed.hashtags
+        .map((h) => {
+          const s = String(h).trim().replace(/\s+/g, '');
+          if (!s) return '';
+          return s.startsWith('#') ? s : `#${s}`;
+        })
+        .filter(Boolean)
+    : [];
+
+  const defaultHashtags = [
+    '#ShivaFrequency',
+    '#Mahakal',
+    '#HarHarMahadev',
+    '#ShivTandav',
+    '#Bholenath',
+    '#OmNamahShivaya',
+    '#Mahadev',
+  ];
+
+  const hashtags = Array.from(
+    new Set(rawHashtags.length >= 6 ? rawHashtags : [...rawHashtags, ...defaultHashtags])
+  ).slice(0, 8);
+
+  let youtubeDescription = String(parsed.youtubeDescription || '').trim();
+  if (!youtubeDescription) {
+    youtubeDescription = `Mahakal ki aisi dhwani jo har dhadkan mein Shiva ki shakti jaga de. Feel the cosmic vibration of ${fallbackTopic} on SHIVA FREQUENCY.\n\n🎧 Best experienced with headphones or deep bass speakers for full 3D resonance.\n\n⏱️ Timestamps:\n00:00 Intro — Sacred Mantra Awakening\n00:30 Bass Drop — Tandav Frequency\n01:30 Cosmic Resonance — Climax\n\n🔔 Subscribe to SHIVA FREQUENCY and hit the bell icon for daily devotional bass & cosmic trance drops!`;
+  }
+  if (!/#\w+/.test(youtubeDescription)) {
+    youtubeDescription = `${youtubeDescription}\n\n${hashtags.join(' ')}`;
+  }
+
+  const rawTags = Array.isArray(parsed.youtubeTags)
+    ? parsed.youtubeTags.map((t) => String(t))
+    : hashtags.map((h) => h.replace(/^#/, ''));
+
+  const youtubeTags = fitTagsUnderLimit(rawTags, 475, 20);
+
+  return {
+    presetId,
+    trackTitle,
+    visualizerStyle,
+    youtubeTitle,
+    youtubeDescription,
+    hashtags,
+    youtubeTags,
+  };
+}
+
+export const PRO_SEO_SYSTEM_PROMPT = `You are a viral YouTube Music SEO strategist & devotional cinematic producer for the channel "SHIVA FREQUENCY".`;
+
+export function buildProSeoUserPrompt(topic: string): string {
+  return `Analyze this song topic / title: "${topic}"
+
+1. Choose the best visual mood preset from these exact IDs:
+- "tandav-fire" (Heavy Bass / Rap / Hip-Hop / Intense Tandav energy)
+- "mahakal-storm" (Aggressive Trap / Dark / Rudra / Kaal Bhairav lightning energy)
+- "kailash-dhyan" (Calm Devotional / Ambient / Om Namah Shivaya / Meditation)
+- "cosmic-neon" (Psytrance / Futuristic / Shiv Shakti / Cosmic space energy)
+
+2. Choose the best audio visualizer style from: "circular", "bars", "mirror", "both".
+
+3. Generate viral-ready YouTube Music SEO metadata:
+- trackTitle: Short, impactful uppercase title for the video canvas overlay (2–5 words).
+- youtubeTitle: 60–95 characters total. High-CTR YouTube Music title with power words + 1–2 relevant emojis + ending with "| Shiva Frequency" (e.g. "🔥 GOONJA BRAHMNAAD | Heavy Bass Mahakal Tandav Trance | Shiva Frequency").
+- youtubeDescription: Full structured, engaging description containing:
+  * 2-line emotional/energetic Hinglish + English hook
+  * Track vibe & headphones recommendation (e.g. "🎧 Best experienced with headphones...")
+  * Clean timestamps (00:00 Intro, 00:30 Bass Drop, 01:30 Climax)
+  * Subscribe & Bell CTA for SHIVA FREQUENCY
+  * 6–8 targeted hashtags at the bottom (#ShivaFrequency #Mahakal #HarHarMahadev ...)
+- hashtags: 6–8 targeted hashtags starting with #.
+- youtubeTags: 15–20 high-search keywords mixing Hindi/Hinglish and English (plain phrases without #), keeping the comma-separated total strictly under 480 characters.`;
+}
+
+export async function generateProYouTubeSeo(options: {
+  topic: string;
+  userApiKey?: string;
+}): Promise<AiSetupResponse> {
+  const cleanTopic = options.topic.trim();
+  if (!cleanTopic) {
+    throw new Error('Please enter a song theme or upload an audio/video file first.');
+  }
+
+  const clientApiKey = resolveClientGeminiKey(options.userApiKey);
+
+  if (clientApiKey) {
+    try {
+      const ai = new GoogleGenAI({ apiKey: clientApiKey });
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: buildProSeoUserPrompt(cleanTopic),
+        config: {
+          systemInstruction: PRO_SEO_SYSTEM_PROMPT,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              presetId: {
+                type: Type.STRING,
+                description:
+                  'One of: tandav-fire, mahakal-storm, kailash-dhyan, cosmic-neon',
+              },
+              trackTitle: {
+                type: Type.STRING,
+                description: 'Short uppercase title for the video canvas overlay (2-5 words).',
+              },
+              visualizerStyle: {
+                type: Type.STRING,
+                description: 'One of: circular, bars, mirror, both',
+              },
+              youtubeTitle: {
+                type: Type.STRING,
+                description:
+                  '60-95 char high-CTR YouTube Music title with 1-2 emojis ending with "| Shiva Frequency".',
+              },
+              youtubeDescription: {
+                type: Type.STRING,
+                description:
+                  'Structured description with 2-line Hinglish+English hook, headphones recommendation, timestamps, SHIVA FREQUENCY Subscribe CTA, and 6-8 hashtags at the bottom.',
+              },
+              hashtags: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: '6-8 targeted hashtags starting with #.',
+              },
+              youtubeTags: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description:
+                  '15-20 Hindi/Hinglish and English high-search keywords under 480 characters total.',
+              },
+            },
+            required: [
+              'presetId',
+              'trackTitle',
+              'visualizerStyle',
+              'youtubeTitle',
+              'youtubeDescription',
+              'hashtags',
+              'youtubeTags',
+            ],
+          },
+        },
+      });
+
+      const rawText = (response.text ?? '').trim();
+      if (!rawText) {
+        throw new Error('Gemini returned an empty response. Please try again.');
+      }
+
+      const parsed = JSON.parse(rawText) as Record<string, unknown>;
+      return normalizeProSeoResponse(parsed, cleanTopic);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gemini API request failed.';
+      if (/api key|403|401|permission/i.test(msg)) {
+        throw new Error(
+          `Gemini API error: ${msg}. Check your Gemini API key in "Gemini API Key" settings below.`
+        );
+      }
+      throw new Error(`Gemini SEO failed: ${msg}`);
+    }
+  }
+
+  // Fallback to backend /api/ai-setup if running on full-stack server with GEMINI_API_KEY
+  try {
+    const res = await fetch('/api/ai-setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ theme: cleanTopic }),
+    });
+
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      throw new Error(
+        'Gemini API key is missing. Open "Gemini API Key (Vercel / Custom)" below, paste your Gemini API key, and click Save.'
+      );
+    }
+
+    const data = (await res.json()) as Record<string, unknown>;
+    if (!res.ok) {
+      const serverErr = typeof data?.error === 'string' ? data.error : '';
+      if (
+        res.status === 500 &&
+        serverErr.toLowerCase().includes('gemini api key is not configured')
+      ) {
+        throw new Error(
+          'Gemini API key is missing. Open "Gemini API Key (Vercel / Custom)" below, paste your key, and click Save (or set VITE_GEMINI_API_KEY).'
+        );
+      }
+      throw new Error(serverErr || `SEO generation failed (${res.status}).`);
+    }
+
+    return normalizeProSeoResponse(data, cleanTopic);
+  } catch (err) {
+    if (err instanceof Error) {
+      if (err.message.includes('Failed to fetch')) {
+        throw new Error(
+          'Gemini API key is missing or server is unreachable. Paste your Gemini API key below to run directly in browser.'
+        );
+      }
+      throw err;
+    }
+    throw new Error('Failed to generate YouTube SEO metadata.');
+  }
 }
