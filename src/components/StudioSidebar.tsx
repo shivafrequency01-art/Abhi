@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Music,
   Image as ImageIcon,
@@ -34,6 +34,7 @@ interface StudioSidebarProps {
   autoArtworkLabel: string | null;
   autoEmblemLabel: string | null;
   isExporting: boolean;
+  resetFileInputSignal: number;
   onAudioUpload: (file: File) => void;
   onPlayDemoBeat: () => void;
   onArtworkUpload: (file: File) => void;
@@ -73,6 +74,7 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
     autoArtworkLabel,
     autoEmblemLabel,
     isExporting,
+    resetFileInputSignal,
     onAudioUpload,
     onPlayDemoBeat,
     onArtworkUpload,
@@ -87,6 +89,12 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
     const audioInputRef = useRef<HTMLInputElement | null>(null);
     const imageInputRef = useRef<HTMLInputElement | null>(null);
     const emblemInputRef = useRef<HTMLInputElement | null>(null);
+
+    useEffect(() => {
+      if (audioInputRef.current) {
+        audioInputRef.current.value = '';
+      }
+    }, [resetFileInputSignal]);
 
     if (!isOpen) return null;
 
@@ -114,15 +122,20 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                if (file) onAudioUpload(file);
                 e.target.value = '';
+                if (file) onAudioUpload(file);
               }}
             />
 
             <div className="space-y-2">
               <button
                 type="button"
-                onClick={() => audioInputRef.current?.click()}
+                onClick={() => {
+                  if (audioInputRef.current) {
+                    audioInputRef.current.value = '';
+                  }
+                  audioInputRef.current?.click();
+                }}
                 className="w-full px-3.5 py-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/10 text-left flex items-center gap-3 transition-colors cursor-pointer"
               >
                 <Music className="w-4 h-4 text-[#FF6B00] shrink-0" />
@@ -132,9 +145,13 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
                       ? audioFileName
                       : isDemoMode
                         ? 'Demo Tandav Beat (Active)'
-                        : 'Upload MP4 or Audio Track'}
+                        : 'Upload MP4 / Audio'}
                   </div>
-                  <div className="text-[11px] text-slate-400">MP4, MP3, WAV, or OGG</div>
+                  <div className="text-[11px] text-slate-400">
+                    {audioFileName
+                      ? 'Upload MP4 / Audio · Click to replace'
+                      : 'MP4, MP3, WAV, or OGG'}
+                  </div>
                 </div>
               </button>
 

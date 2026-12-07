@@ -8,7 +8,8 @@ import {
   Loader2,
   ExternalLink,
   Download,
-  Film,
+  RotateCcw,
+  Upload,
   X,
   ChevronDown,
   ChevronRight,
@@ -59,12 +60,15 @@ interface YouTubeStudioPanelProps {
   autoSeoSignal: number;
   isExporting: boolean;
   exportProgress: number;
+  renderCancelled: boolean;
+  resetFileInputSignal: number;
   renderedVideo: RenderedVideoAsset | null;
   defaultTitle: string;
   onClose: () => void;
   onRenderVideo: () => void;
   onCancelExport: () => void;
   onDownloadRendered: () => void;
+  onAudioUpload: (file: File) => void;
   onSelectStyle: (style: ShivaMusicStyle) => void;
   onApplyAiSetup: (setup: AiSetupResponse) => void;
   onNotify: (type: 'error' | 'success', message: string) => void;
@@ -82,16 +86,27 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
     autoSeoSignal,
     isExporting,
     exportProgress,
+    renderCancelled,
+    resetFileInputSignal,
     renderedVideo,
     defaultTitle,
     onClose,
     onRenderVideo,
     onCancelExport,
     onDownloadRendered,
+    onAudioUpload,
     onSelectStyle,
     onApplyAiSetup,
     onNotify,
   }) => {
+    const panelAudioInputRef = useRef<HTMLInputElement | null>(null);
+
+    useEffect(() => {
+      if (panelAudioInputRef.current) {
+        panelAudioInputRef.current.value = '';
+      }
+    }, [resetFileInputSignal]);
+
     const [themeTopic, setThemeTopic] = useState('');
     const themeTopicRef = useRef(themeTopic);
     themeTopicRef.current = themeTopic;
@@ -763,6 +778,18 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
 
           {/* 2. Rendered Video Status */}
           <section className="space-y-2.5 pt-3 border-t border-white/10">
+            <input
+              ref={panelAudioInputRef}
+              type="file"
+              accept=".mp3,.wav,.ogg,.mp4,audio/*,video/mp4"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) onAudioUpload(file);
+              }}
+            />
+
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-slate-300">Ready Video File</span>
               {isExporting ? (
@@ -772,6 +799,10 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
               ) : renderedVideo ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-950/80 border border-emerald-500/40 text-[10px] font-semibold text-emerald-300">
                   Video Ready for YouTube ✓
+                </span>
+              ) : renderCancelled ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-950/80 border border-amber-500/40 text-[10px] font-semibold text-amber-200">
+                  Render Cancelled
                 </span>
               ) : null}
             </div>
@@ -790,7 +821,7 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                     onClick={onCancelExport}
                     className="px-2 py-0.5 rounded border border-white/15 bg-white/[0.05] hover:bg-red-500/20 hover:border-red-500/40 text-[10px] text-slate-300 hover:text-red-200 transition-colors cursor-pointer shrink-0"
                   >
-                    Cancel
+                    Cancel Render
                   </button>
                 </div>
                 <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
@@ -816,11 +847,11 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={onDownloadRendered}
-                    className="flex-1 px-3 py-2 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    className="px-3 py-2 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5 text-[#00F0FF]" />
                     <span>Download Copy</span>
@@ -829,26 +860,67 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                     type="button"
                     disabled={!hasAudio}
                     onClick={onRenderVideo}
-                    className="px-3 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs text-slate-300 hover:text-white disabled:opacity-40 transition-colors cursor-pointer"
+                    className="px-3 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs text-slate-300 hover:text-white disabled:opacity-40 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    Re-render
+                    <RotateCcw className="w-3.5 h-3.5 text-[#FF8C38]" />
+                    <span>Re-Render</span>
                   </button>
                 </div>
-              </div>
-            ) : (
-              <div className="p-3 rounded-lg bg-[#07090F] border border-white/10 space-y-2.5">
-                <p className="text-[11px] text-slate-400 leading-relaxed">
-                  Uploading an audio/MP4 file automatically renders in the background, or click below to render manually.
-                </p>
                 <button
                   type="button"
-                  disabled={!hasAudio}
-                  onClick={onRenderVideo}
-                  className="w-full px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/15 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-white flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  onClick={() => {
+                    if (panelAudioInputRef.current) {
+                      panelAudioInputRef.current.value = '';
+                    }
+                    panelAudioInputRef.current?.click();
+                  }}
+                  className="w-full px-3 py-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] border border-white/10 text-[11px] font-medium text-slate-200 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                 >
-                  <Film className="w-3.5 h-3.5 text-[#FF8C38]" />
-                  <span>Render Video for Upload</span>
+                  <Upload className="w-3.5 h-3.5 text-[#00F0FF]" />
+                  <span>Upload New MP4 / Audio</span>
                 </button>
+              </div>
+            ) : (
+              <div
+                className={`p-3 rounded-lg space-y-2.5 border ${
+                  renderCancelled
+                    ? 'bg-amber-950/20 border-amber-500/30'
+                    : 'bg-[#07090F] border-white/10'
+                }`}
+              >
+                <p
+                  className={`text-[11px] leading-relaxed ${
+                    renderCancelled ? 'text-amber-200/90' : 'text-slate-400'
+                  }`}
+                >
+                  {renderCancelled
+                    ? 'Render Cancelled — your track remains playable in the preview player. Re-render the current file or upload a new track below.'
+                    : 'Upload an MP4 or audio track to auto-render in the background, or start rendering the active track anytime.'}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={!hasAudio}
+                    onClick={onRenderVideo}
+                    className="px-2.5 py-2 rounded-lg bg-[#FF6B00]/20 hover:bg-[#FF6B00]/30 border border-[#FF6B00]/45 disabled:opacity-40 disabled:cursor-not-allowed text-[11px] font-semibold text-orange-100 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-[#FF8C38] shrink-0" />
+                    <span className="truncate">Re-Render Current File</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (panelAudioInputRef.current) {
+                        panelAudioInputRef.current.value = '';
+                      }
+                      panelAudioInputRef.current?.click();
+                    }}
+                    className="px-2.5 py-2 rounded-lg bg-[#00F0FF]/12 hover:bg-[#00F0FF]/22 border border-[#00F0FF]/35 text-[11px] font-semibold text-[#00F0FF] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Upload New MP4 / Audio</span>
+                  </button>
+                </div>
               </div>
             )}
           </section>

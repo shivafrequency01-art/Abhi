@@ -9,6 +9,7 @@ import {
   Youtube,
   Loader2,
   Download,
+  RotateCcw,
   X,
 } from 'lucide-react';
 import { AudioEngine } from './audio/AudioEngine';
@@ -82,6 +83,8 @@ export default function App() {
 
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
+  const [renderCancelled, setRenderCancelled] = useState(false);
+  const [resetFileInputSignal, setResetFileInputSignal] = useState(0);
   const [renderedVideo, setRenderedVideo] = useState<RenderedVideoAsset | null>(null);
 
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
@@ -95,6 +98,7 @@ export default function App() {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const audioInputQuickRef = useRef<HTMLInputElement | null>(null);
+  const stickyAudioInputRef = useRef<HTMLInputElement | null>(null);
 
   const audioEngineRef = useRef<AudioEngine | null>(null);
   const visualizerRef = useRef<ShivaVisualizerEngine | null>(null);
@@ -305,6 +309,7 @@ export default function App() {
       if (!engine || engine.getMode() === 'none') return;
 
       manualCancelRef.current = false;
+      setRenderCancelled(false);
       exportAbortRef.current?.abort();
 
       const jobId = ++exportJobIdRef.current;
@@ -393,6 +398,7 @@ export default function App() {
 
         // Cleanly cancel any previous background render right away
         manualCancelRef.current = false;
+        setRenderCancelled(false);
         exportAbortRef.current?.abort();
         exportJobIdRef.current += 1;
         setIsExporting(false);
@@ -480,6 +486,7 @@ export default function App() {
     try {
       setStatusBanner(null);
       manualCancelRef.current = false;
+      setRenderCancelled(false);
       exportAbortRef.current?.abort();
       exportJobIdRef.current += 1;
       setIsExporting(false);
@@ -717,8 +724,21 @@ export default function App() {
 
   const handleCancelExport = useCallback(() => {
     manualCancelRef.current = true;
+    exportJobIdRef.current += 1;
     exportAbortRef.current?.abort();
-  }, []);
+    exportAbortRef.current = null;
+    setIsExporting(false);
+    setExportProgress(0);
+    setRenderCancelled(true);
+    if (audioInputQuickRef.current) {
+      audioInputQuickRef.current.value = '';
+    }
+    if (stickyAudioInputRef.current) {
+      stickyAudioInputRef.current.value = '';
+    }
+    setResetFileInputSignal((n) => n + 1);
+    showBanner('error', 'Render Cancelled');
+  }, [showBanner]);
 
   const handleSelectMusicStyle = useCallback(
     (style: ShivaMusicStyle) => {
@@ -871,14 +891,16 @@ export default function App() {
       </header>
 
       {/* Slim Non-Blocking Sticky Render Status Bar */}
-      {(isExporting || (renderedVideo && hasAudio)) && (
+      {(isExporting || (renderedVideo && hasAudio) || (renderCancelled && hasAudio)) && (
         <div
           role="status"
           aria-live="polite"
-          className={`sticky top-14 z-20 lg:static shrink-0 border-b px-3 sm:px-6 py-1.5 backdrop-blur-md flex items-center justify-between gap-3 text-xs ${
+          className={`sticky top-14 z-20 lg:static shrink-0 border-b px-3 sm:px-6 py-1.5 backdrop-blur-md flex flex-wrap items-center justify-between gap-2 sm:gap-3 text-xs ${
             isExporting
               ? 'bg-[#091221]/95 border-[#00F0FF]/25'
-              : 'bg-emerald-950/35 border-emerald-500/25'
+              : renderedVideo
+                ? 'bg-emerald-950/35 border-emerald-500/25'
+                : 'bg-amber-950/35 border-amber-500/30'
           }`}
         >
           {isExporting ? (
@@ -889,7 +911,7 @@ export default function App() {
                   Auto-Rendering Video: {exportProgress}%...
                 </span>
               </div>
-              <div className="flex-1 max-w-md h-1.5 rounded-full bg-white/10 overflow-hidden">
+              <div className="flex-1 min-w-[80px] max-w-md h-1.5 rounded-full bg-white/10 overflow-hidden">
                 <div
                   className="h-full bg-gradient-to-r from-[#FF6B00] to-[#00F0FF] transition-all duration-150"
                   style={{ width: `${Math.max(2, exportProgress)}%` }}
@@ -906,7 +928,7 @@ export default function App() {
                   className="px-2 py-0.5 rounded border border-white/15 bg-white/[0.05] hover:bg-red-500/20 hover:border-red-500/40 text-[11px] text-slate-300 hover:text-red-200 flex items-center gap-1 transition-colors cursor-pointer"
                 >
                   <X className="w-3 h-3" />
-                  <span>Cancel</span>
+                  <span>Cancel Render</span>
                 </button>
               </div>
             </>
@@ -930,7 +952,53 @@ export default function App() {
                 <span>Download MP4</span>
               </button>
             </>
-          ) : null}
+          ) : (
+            <>
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="font-semibold text-amber-200 whitespace-nowrap">
+                  Render Cancelled
+                </span>
+                <span className="hidden md:inline text-slate-400">
+                  · Preview remains playable
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <input
+                  ref={stickyAudioInputRef}
+                  type="file"
+                  accept=".mp3,.wav,.ogg,.mp4,audio/*,video/mp4"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) void handleAudioUpload(file);
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={handleRenderForYouTube}
+                  className="px-2.5 py-1 rounded-md bg-[#FF6B00]/20 hover:bg-[#FF6B00]/35 border border-[#FF6B00]/45 text-[11px] font-medium text-orange-100 flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3 text-[#FF8C38]" />
+                  <span>Re-Render Current File</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (stickyAudioInputRef.current) {
+                      stickyAudioInputRef.current.value = '';
+                    }
+                    stickyAudioInputRef.current?.click();
+                  }}
+                  className="px-2.5 py-1 rounded-md bg-white/[0.07] hover:bg-white/[0.14] border border-white/15 text-[11px] font-medium text-white flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <Upload className="w-3 h-3 text-[#00F0FF]" />
+                  <span>Upload New MP4 / Audio</span>
+                </button>
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -947,6 +1015,7 @@ export default function App() {
           autoArtworkLabel={autoArtworkLabel}
           autoEmblemLabel={autoEmblemLabel}
           isExporting={isExporting}
+          resetFileInputSignal={resetFileInputSignal}
           onAudioUpload={handleAudioUpload}
           onPlayDemoBeat={handlePlayDemoBeat}
           onArtworkUpload={handleArtworkUpload}
@@ -1012,13 +1081,18 @@ export default function App() {
                       className="hidden"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
-                        if (file) void handleAudioUpload(file);
                         e.target.value = '';
+                        if (file) void handleAudioUpload(file);
                       }}
                     />
                     <button
                       type="button"
-                      onClick={() => audioInputQuickRef.current?.click()}
+                      onClick={() => {
+                        if (audioInputQuickRef.current) {
+                          audioInputQuickRef.current.value = '';
+                        }
+                        audioInputQuickRef.current?.click();
+                      }}
                       className="px-4 py-2 rounded-lg bg-[#00F0FF] hover:bg-[#52F6FF] text-xs font-semibold text-[#04070E] flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
                     >
                       <Upload className="w-3.5 h-3.5" />
@@ -1064,12 +1138,15 @@ export default function App() {
           autoSeoSignal={autoSeoSignal}
           isExporting={isExporting}
           exportProgress={exportProgress}
+          renderCancelled={renderCancelled}
+          resetFileInputSignal={resetFileInputSignal}
           renderedVideo={renderedVideo}
           defaultTitle={settings.trackTitle}
           onClose={() => setRightPanelOpen(false)}
           onRenderVideo={handleRenderForYouTube}
           onCancelExport={handleCancelExport}
           onDownloadRendered={handleDownloadExistingVideo}
+          onAudioUpload={handleAudioUpload}
           onSelectStyle={handleSelectMusicStyle}
           onApplyAiSetup={handleApplyAiSetup}
           onNotify={showBanner}
