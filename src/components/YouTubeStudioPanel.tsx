@@ -32,10 +32,11 @@ import {
   syncDescriptionTitleLine,
 } from '../utils/songThemeGenerator';
 import {
-  isGoogleIdentityReady,
+  buildGoogleOAuthRedirectUrl,
+  clearStoredYouTubeToken,
   isInsideIframe,
-  loadGoogleIdentityScript,
-  requestYouTubeAccessToken,
+  loadStoredYouTubeToken,
+  parseGoogleOAuthHashParams,
   uploadVideoToYouTube,
   YouTubePrivacyStatus,
 } from '../utils/youtubeUploader';
@@ -67,6 +68,7 @@ interface YouTubeStudioPanelProps {
 }
 
 const YT_CLIENT_ID_STORAGE_KEY = 'shiva_freq_yt_client_id';
+const YT_REDIRECT_DRAFT_KEY = 'shiva_freq_yt_redirect_draft';
 const GEMINI_API_KEY_STORAGE_KEY = 'shiva_freq_gemini_api_key';
 
 export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
@@ -125,7 +127,6 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
     const [accessToken, setAccessToken] = useState<string | null>(null);
     const [connectingYt, setConnectingYt] = useState(false);
     const [connectError, setConnectError] = useState<string | null>(null);
-    const [gisReady, setGisReady] = useState(() => isGoogleIdentityReady());
     const [inIframe] = useState(() => isInsideIframe());
 
     const initialLiveTitle = buildLiveYouTubeTitle(DEFAULT_MAIN_TOPIC, detectedStyle);
@@ -160,17 +161,54 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
     onNotifyRef.current = onNotify;
 
     useEffect(() => {
-      let active = true;
-      loadGoogleIdentityScript()
-        .then(() => {
-          if (active) setGisReady(true);
-        })
-        .catch(() => {
-          if (active) setGisReady(false);
-        });
-      return () => {
-        active = false;
-      };
+      const hashResult = parseGoogleOAuthHashParams();
+      if (hashResult) {
+        if (hashResult.accessToken) {
+          setAccessToken(hashResult.accessToken);
+          setConnectError(null);
+          try {
+            const rawDraft =
+              sessionStorage.getItem(YT_REDIRECT_DRAFT_KEY) ||
+              localStorage.getItem(YT_REDIRECT_DRAFT_KEY);
+            sessionStorage.removeItem(YT_REDIRECT_DRAFT_KEY);
+            localStorage.removeItem(YT_REDIRECT_DRAFT_KEY);
+            if (rawDraft) {
+              const draft = JSON.parse(rawDraft) as {
+                themeTopic?: string;
+                ytTitle?: string;
+                ytDescription?: string;
+                ytTagsText?: string;
+                privacyStatus?: YouTubePrivacyStatus;
+                categoryId?: string;
+              };
+              if (typeof draft.themeTopic === 'string') setThemeTopic(draft.themeTopic);
+              if (typeof draft.ytTitle === 'string' && draft.ytTitle.trim()) {
+                setYtTitle(draft.ytTitle);
+              }
+              if (typeof draft.ytDescription === 'string' && draft.ytDescription.trim()) {
+                setYtDescription(draft.ytDescription);
+              }
+              if (typeof draft.ytTagsText === 'string' && draft.ytTagsText.trim()) {
+                setYtTagsText(draft.ytTagsText);
+              }
+              if (draft.privacyStatus) setPrivacyStatus(draft.privacyStatus);
+              if (draft.categoryId) setCategoryId(draft.categoryId);
+            }
+          } catch {
+            // Ignore draft restore errors
+          }
+          onNotifyRef.current('success', 'Connected to your YouTube channel.');
+        } else if (hashResult.error) {
+          setConnectError(hashResult.error);
+          onNotifyRef.current('error', hashResult.error);
+        }
+        return;
+      }
+
+      const savedToken = loadStoredYouTubeToken();
+      if (savedToken) {
+        setAccessToken(savedToken);
+      }
     }, []);
 
     useEffect(() => {
@@ -348,7 +386,7 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
       await executeAutoSeo(effectiveMainTopic, detectedStyle, false);
     };
 
-    const handleConnectYouTube = async () => {
+    const handleConnectYouTube = () => {
       setConnectError(null);
       setUploadError(null);
 
@@ -360,29 +398,38 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
         return;
       }
 
-      setConnectingYt(true);
-      try {
-        if (!isGoogleIdentityReady()) {
-          await loadGoogleIdentityScript();
-        }
-
-        if (!isGoogleIdentityReady()) {
-          throw new Error(
-            'Google Identity Services (window.google) is not loaded yet. Please wait a moment, disable ad-blockers, or open in a new tab.'
-          );
-        }
-
-        setGisReady(true);
-        const token = await requestYouTubeAccessToken(trimmedId);
-        setAccessToken(token);
-        setConnectError(null);
-        onNotify('success', 'Connected to your YouTube channel.');
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Could not connect to YouTube.';
+      if (isInsideIframe()) {
+        const msg =
+          'Google Login cannot redirect inside an embedded preview iframe. Click "Open App in New Tab" above and connect from there.';
         setConnectError(msg);
         onNotify('error', msg);
-      } finally {
+        return;
+      }
+
+      setConnectingYt(true);
+      try {
+        try {
+          const draft = JSON.stringify({
+            themeTopic,
+            ytTitle,
+            ytDescription,
+            ytTagsText,
+            privacyStatus,
+            categoryId,
+          });
+          sessionStorage.setItem(YT_REDIRECT_DRAFT_KEY, draft);
+          localStorage.setItem(YT_REDIRECT_DRAFT_KEY, draft);
+        } catch {
+          // Ignore storage errors
+        }
+
+        const authUrl = buildGoogleOAuthRedirectUrl(trimmedId);
+        window.location.assign(authUrl);
+      } catch (err) {
         setConnectingYt(false);
+        const msg = err instanceof Error ? err.message : 'Could not start Google OAuth redirect.';
+        setConnectError(msg);
+        onNotify('error', msg);
       }
     };
 
@@ -442,6 +489,7 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'YouTube upload failed.';
         if (msg.toLowerCase().includes('expired')) {
+          clearStoredYouTubeToken();
           setAccessToken(null);
         }
         setUploadError(msg);
@@ -752,8 +800,8 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
             {inIframe && (
               <div className="p-2.5 rounded-lg bg-amber-950/50 border border-amber-500/35 text-[11px] text-amber-200 space-y-1.5 leading-relaxed">
                 <p>
-                  You are running inside an embedded preview iframe. Google Login popups often fail
-                  in iframes — open the deployed app in a new tab for Google Login to work.
+                  You are running inside an embedded preview iframe. Google Login cannot load
+                  inside an iframe — open the deployed app in a new tab for Google Login to work.
                 </p>
                 <a
                   href={typeof window !== 'undefined' ? window.location.href : '#'}
@@ -785,19 +833,24 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                   className="w-full pl-8 pr-3 py-2 rounded-lg bg-[#07090F] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
+              {typeof window !== 'undefined' && (
+                <p className="mt-1 text-[10px] text-slate-500 break-all">
+                  Authorized redirect URI: <span className="text-slate-400">{window.location.origin}</span>
+                </p>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 disabled={connectingYt}
-                onClick={() => void handleConnectYouTube()}
+                onClick={handleConnectYouTube}
                 className="flex-1 px-3.5 py-2 rounded-lg border border-white/15 bg-white/[0.06] hover:bg-white/[0.11] disabled:opacity-45 text-xs font-semibold text-white flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 {connectingYt ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Connecting...</span>
+                    <span>Redirecting...</span>
                   </>
                 ) : (
                   <>
@@ -811,6 +864,7 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                 <button
                   type="button"
                   onClick={() => {
+                    clearStoredYouTubeToken();
                     setAccessToken(null);
                     setConnectError(null);
                   }}
@@ -820,12 +874,6 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                 </button>
               )}
             </div>
-
-            {!gisReady && !connectError && (
-              <p className="text-[11px] text-slate-400">
-                Loading Google Sign-In script (accounts.google.com/gsi/client)...
-              </p>
-            )}
 
             {connectError && (
               <div

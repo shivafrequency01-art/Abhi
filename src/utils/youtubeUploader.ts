@@ -1,37 +1,15 @@
 export type YouTubePrivacyStatus = 'private' | 'unlisted' | 'public';
 
-interface GoogleTokenResponse {
-  access_token?: string;
-  expires_in?: number;
-  error?: string;
-  error_description?: string;
-}
-
-interface GoogleTokenClient {
-  requestAccessToken: (overrideConfig?: { prompt?: string }) => void;
-}
-
-declare global {
-  interface Window {
-    google?: {
-      accounts?: {
-        oauth2?: {
-          initTokenClient: (config: {
-            client_id: string;
-            scope: string;
-            callback: (resp: GoogleTokenResponse) => void;
-            error_callback?: (err: { type?: string; message?: string }) => void;
-          }) => GoogleTokenClient;
-        };
-      };
-    };
-  }
-}
-
 const YOUTUBE_UPLOAD_SCOPE = 'https://www.googleapis.com/auth/youtube.upload';
-const GIS_SRC = 'https://accounts.google.com/gsi/client';
+const GOOGLE_OAUTH_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
+const YT_TOKEN_STORAGE_KEY = 'shiva_freq_yt_token_data';
+const YT_OAUTH_STATE_KEY = 'shiva_freq_yt_oauth_state';
 
-let gisLoadPromise: Promise<void> | null = null;
+export interface ParsedOAuthHashResult {
+  accessToken?: string;
+  expiresInSec?: number;
+  error?: string;
+}
 
 export function isInsideIframe(): boolean {
   if (typeof window === 'undefined') return false;
@@ -42,188 +20,151 @@ export function isInsideIframe(): boolean {
   }
 }
 
-export function isGoogleIdentityReady(): boolean {
-  if (typeof window === 'undefined') return false;
-  return typeof window.google?.accounts?.oauth2?.initTokenClient === 'function';
+export function clearStoredYouTubeToken(): void {
+  try {
+    localStorage.removeItem(YT_TOKEN_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
 }
 
-export function loadGoogleIdentityScript(timeoutMs = 10000): Promise<void> {
-  if (typeof window === 'undefined') {
-    return Promise.reject(new Error('Google Identity Services requires a browser environment.'));
+export function storeYouTubeToken(accessToken: string, expiresInSec = 3600): void {
+  const safeExpires = Number.isFinite(expiresInSec) && expiresInSec > 0 ? expiresInSec : 3600;
+  try {
+    localStorage.setItem(
+      YT_TOKEN_STORAGE_KEY,
+      JSON.stringify({
+        accessToken,
+        expiresAt: Date.now() + safeExpires * 1000,
+      })
+    );
+  } catch {
+    // Ignore storage errors
   }
-  if (isGoogleIdentityReady()) {
-    return Promise.resolve();
-  }
-  if (gisLoadPromise) {
-    return gisLoadPromise;
-  }
+}
 
-  gisLoadPromise = new Promise<void>((resolve, reject) => {
-    let settled = false;
-    let pollTimer: number | null = null;
-    let timeoutTimer: number | null = null;
-
-    const cleanup = () => {
-      if (pollTimer !== null) {
-        window.clearInterval(pollTimer);
-        pollTimer = null;
-      }
-      if (timeoutTimer !== null) {
-        window.clearTimeout(timeoutTimer);
-        timeoutTimer = null;
-      }
-    };
-
-    const succeed = () => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve();
-    };
-
-    const fail = (message: string) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      gisLoadPromise = null;
-      reject(new Error(message));
-    };
-
-    const existing = document.querySelector<HTMLScriptElement>(`script[src="${GIS_SRC}"]`);
-    if (existing && existing.dataset.gisFailed === 'true') {
-      existing.remove();
+export function loadStoredYouTubeToken(): string | null {
+  try {
+    const raw = localStorage.getItem(YT_TOKEN_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { accessToken?: string; expiresAt?: number };
+    if (!parsed?.accessToken || typeof parsed.expiresAt !== 'number') {
+      clearStoredYouTubeToken();
+      return null;
     }
-
-    const activeScript = document.querySelector<HTMLScriptElement>(`script[src="${GIS_SRC}"]`);
-
-    // Poll briefly in case the preloaded <script> already fired onload before listeners attached
-    pollTimer = window.setInterval(() => {
-      if (isGoogleIdentityReady()) {
-        succeed();
-      }
-    }, 100);
-
-    timeoutTimer = window.setTimeout(() => {
-      if (isGoogleIdentityReady()) {
-        succeed();
-      } else {
-        fail(
-          'Google Identity Services script is not loaded yet or is blocked by your browser/network. Disable ad-blockers or open in a new tab.'
-        );
-      }
-    }, timeoutMs);
-
-    const handleScriptLoad = () => {
-      if (isGoogleIdentityReady()) {
-        succeed();
-        return;
-      }
-      // Give window.google a brief moment to attach after onload
-      window.setTimeout(() => {
-        if (isGoogleIdentityReady()) {
-          succeed();
-        } else {
-          fail('Google Sign-In script loaded, but window.google.accounts.oauth2 is unavailable.');
-        }
-      }, 300);
-    };
-
-    const handleScriptError = (el?: HTMLScriptElement) => {
-      if (el) el.dataset.gisFailed = 'true';
-      fail(
-        'Failed to load Google Sign-In script (https://accounts.google.com/gsi/client). Check your network or ad-blocker.'
-      );
-    };
-
-    if (activeScript) {
-      activeScript.addEventListener('load', handleScriptLoad, { once: true });
-      activeScript.addEventListener('error', () => handleScriptError(activeScript), { once: true });
-      return;
+    // Require at least 60 seconds remaining before expiry
+    if (parsed.expiresAt <= Date.now() + 60_000) {
+      clearStoredYouTubeToken();
+      return null;
     }
-
-    const script = document.createElement('script');
-    script.src = GIS_SRC;
-    script.async = true;
-    script.defer = true;
-    script.onload = handleScriptLoad;
-    script.onerror = () => handleScriptError(script);
-    document.head.appendChild(script);
-  });
-
-  return gisLoadPromise;
+    return parsed.accessToken;
+  } catch {
+    return null;
+  }
 }
 
-function formatGisError(err: { type?: string; message?: string } | undefined): string {
-  if (!err) return 'Google sign-in popup was closed or blocked.';
-  if (err.type === 'popup_failed_to_open') {
-    return isInsideIframe()
-      ? 'Google Sign-In popup was blocked inside this iframe. Open the app in a new tab and try again.'
-      : 'Google Sign-In popup was blocked by your browser. Allow popups for this site and try again.';
-  }
-  if (err.type === 'popup_closed') {
-    return 'Google Sign-In popup was closed before authorization completed.';
-  }
-  if (err.message) return err.message;
-  if (err.type) return `Google OAuth error (${err.type}).`;
-  return 'Google sign-in popup was closed or blocked.';
-}
-
-export async function requestYouTubeAccessToken(clientId: string): Promise<string> {
+export function buildGoogleOAuthRedirectUrl(clientId: string): string {
   const trimmedId = clientId.trim();
   if (!trimmedId) {
-    throw new Error('Please paste your Google Cloud OAuth 2.0 Client ID first.');
+    throw new Error('Google Cloud OAuth 2.0 Client ID is required. Paste your Client ID above first.');
   }
 
-  await loadGoogleIdentityScript();
+  const state =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-  const oauth2 = window.google?.accounts?.oauth2;
-  if (!oauth2 || typeof oauth2.initTokenClient !== 'function') {
-    throw new Error(
-      'Google Identity Services (window.google) is not loaded yet. Wait a moment or open the app in a new tab.'
-    );
+  try {
+    sessionStorage.setItem(YT_OAUTH_STATE_KEY, state);
+    localStorage.setItem(YT_OAUTH_STATE_KEY, state);
+  } catch {
+    // Ignore storage errors
   }
 
-  return new Promise<string>((resolve, reject) => {
-    let settled = false;
-
-    try {
-      const tokenClient = oauth2.initTokenClient({
-        client_id: trimmedId,
-        scope: YOUTUBE_UPLOAD_SCOPE,
-        callback: (resp) => {
-          if (settled) return;
-          settled = true;
-          if (resp.error) {
-            reject(
-              new Error(resp.error_description || resp.error || 'Google OAuth authorization failed.')
-            );
-            return;
-          }
-          if (!resp.access_token) {
-            reject(new Error('No access token returned by Google OAuth.'));
-            return;
-          }
-          resolve(resp.access_token);
-        },
-        error_callback: (err) => {
-          if (settled) return;
-          settled = true;
-          reject(new Error(formatGisError(err)));
-        },
-      });
-
-      tokenClient.requestAccessToken({ prompt: 'consent' });
-    } catch (err) {
-      if (!settled) {
-        settled = true;
-        reject(
-          err instanceof Error
-            ? err
-            : new Error('Failed to start Google OAuth flow. Check your Client ID and browser popup settings.')
-        );
-      }
-    }
+  const params = new URLSearchParams({
+    client_id: trimmedId,
+    redirect_uri: window.location.origin,
+    response_type: 'token',
+    scope: YOUTUBE_UPLOAD_SCOPE,
+    include_granted_scopes: 'true',
+    prompt: 'consent',
+    state,
   });
+
+  return `${GOOGLE_OAUTH_AUTH_ENDPOINT}?${params.toString()}`;
+}
+
+export function parseGoogleOAuthHashParams(): ParsedOAuthHashResult | null {
+  if (typeof window === 'undefined' || !window.location.hash) {
+    return null;
+  }
+
+  const rawHash = window.location.hash.startsWith('#')
+    ? window.location.hash.slice(1)
+    : window.location.hash;
+
+  if (!rawHash) return null;
+
+  const params = new URLSearchParams(rawHash);
+  const accessToken = params.get('access_token');
+  const expiresInRaw = params.get('expires_in');
+  const error = params.get('error');
+  const errorDescription = params.get('error_description');
+  const returnedState = params.get('state');
+
+  if (!accessToken && !error) {
+    return null;
+  }
+
+  // Strip OAuth tokens/errors from the URL bar cleanly
+  try {
+    window.history.replaceState(
+      null,
+      '',
+      `${window.location.pathname}${window.location.search}`
+    );
+  } catch {
+    // Ignore history API restrictions
+  }
+
+  let expectedState: string | null = null;
+  try {
+    expectedState =
+      sessionStorage.getItem(YT_OAUTH_STATE_KEY) || localStorage.getItem(YT_OAUTH_STATE_KEY);
+    sessionStorage.removeItem(YT_OAUTH_STATE_KEY);
+    localStorage.removeItem(YT_OAUTH_STATE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+
+  if (error) {
+    return {
+      error: errorDescription || `Google OAuth authorization failed (${error}).`,
+    };
+  }
+
+  if (expectedState && returnedState && expectedState !== returnedState) {
+    return {
+      error: 'Google OAuth security state mismatch. Please click "Connect YouTube Channel" again.',
+    };
+  }
+
+  if (!accessToken) {
+    return {
+      error: 'No access token returned by Google OAuth.',
+    };
+  }
+
+  const parsedExpires = expiresInRaw ? Number.parseInt(expiresInRaw, 10) : 3600;
+  const expiresInSec =
+    Number.isFinite(parsedExpires) && parsedExpires > 0 ? parsedExpires : 3600;
+
+  storeYouTubeToken(accessToken, expiresInSec);
+
+  return {
+    accessToken,
+    expiresInSec,
+  };
 }
 
 export async function uploadVideoToYouTube(options: {
