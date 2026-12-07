@@ -1,0 +1,619 @@
+import React, { useRef } from 'react';
+import {
+  Music,
+  Image as ImageIcon,
+  Sparkles,
+  Flame,
+  Eye,
+  EyeOff,
+  Trash2,
+  Monitor,
+  Smartphone,
+  Shuffle,
+  Shield,
+  Film,
+} from 'lucide-react';
+import { MOOD_PRESET_LIST } from '../presets/moodPresets';
+import {
+  AspectRatioMode,
+  ExportQualityMode,
+  GeometryMotif,
+  MoodPresetId,
+  StudioSettings,
+  VisualizerStyle,
+} from '../types/studio';
+
+interface StudioSidebarProps {
+  isOpen: boolean;
+  settings: StudioSettings;
+  audioFileName: string | null;
+  hasSourceVideo: boolean;
+  isDemoMode: boolean;
+  artworkFileName: string | null;
+  emblemFileName: string | null;
+  autoArtworkLabel: string | null;
+  autoEmblemLabel: string | null;
+  isExporting: boolean;
+  onAudioUpload: (file: File) => void;
+  onPlayDemoBeat: () => void;
+  onArtworkUpload: (file: File) => void;
+  onClearArtwork: () => void;
+  onEmblemUpload: (file: File) => void;
+  onClearEmblem: () => void;
+  onSelectPreset: (presetId: MoodPresetId) => void;
+  onShuffleSongTheme: () => void;
+  onUpdateSettings: (patch: Partial<StudioSettings>) => void;
+  onOpenAiModal: () => void;
+}
+
+const VISUALIZER_OPTIONS: Array<{ id: VisualizerStyle; label: string }> = [
+  { id: 'circular', label: 'Circular Ring' },
+  { id: 'bars', label: 'Bottom Bars' },
+  { id: 'mirror', label: 'Mirror Wave' },
+  { id: 'both', label: 'Both' },
+];
+
+const GEOMETRY_OPTIONS: Array<{ id: GeometryMotif; label: string }> = [
+  { id: 'trishul-lotus', label: 'Trishul Lotus' },
+  { id: 'sri-yantra', label: 'Sri Yantra' },
+  { id: 'damaru-vortex', label: 'Damaru Vortex' },
+  { id: 'kailash-chakra', label: 'Kailash Chakra' },
+  { id: 'cosmic-orbit', label: 'Cosmic Orbit' },
+];
+
+export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
+  ({
+    isOpen,
+    settings,
+    audioFileName,
+    hasSourceVideo,
+    isDemoMode,
+    artworkFileName,
+    emblemFileName,
+    autoArtworkLabel,
+    autoEmblemLabel,
+    isExporting,
+    onAudioUpload,
+    onPlayDemoBeat,
+    onArtworkUpload,
+    onClearArtwork,
+    onEmblemUpload,
+    onClearEmblem,
+    onSelectPreset,
+    onShuffleSongTheme,
+    onUpdateSettings,
+    onOpenAiModal,
+  }) => {
+    const audioInputRef = useRef<HTMLInputElement | null>(null);
+    const imageInputRef = useRef<HTMLInputElement | null>(null);
+    const emblemInputRef = useRef<HTMLInputElement | null>(null);
+
+    if (!isOpen) return null;
+
+    return (
+      <aside className="order-2 lg:order-1 w-full lg:w-[296px] xl:w-[316px] shrink-0 border-t lg:border-t-0 lg:border-r border-white/10 bg-[#0A0E18]/80 backdrop-blur-xl flex flex-col lg:h-full lg:min-h-0 lg:overflow-y-auto studio-scroll">
+        <div className="p-5 space-y-6">
+          {/* AI Auto-Setup Button */}
+          <button
+            type="button"
+            onClick={onOpenAiModal}
+            disabled={isExporting}
+            className="w-full px-4 py-2.5 rounded-lg border border-[#00F0FF]/35 bg-[#00F0FF]/10 hover:bg-[#00F0FF]/18 disabled:opacity-45 text-sm font-medium text-[#00F0FF] flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>AI Auto-Setup & YouTube SEO</span>
+          </button>
+
+          {/* Media Inputs */}
+          <section className="space-y-3 pt-1 border-t border-white/10">
+            <h2 className="text-xs font-semibold text-slate-300 tracking-wide">Media Inputs</h2>
+
+            <input
+              ref={audioInputRef}
+              type="file"
+              accept=".mp3,.wav,.ogg,.mp4,audio/*,video/mp4"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) onAudioUpload(file);
+                e.target.value = '';
+              }}
+            />
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={() => audioInputRef.current?.click()}
+                className="w-full px-3.5 py-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] disabled:opacity-45 border border-white/10 text-left flex items-center gap-3 transition-colors cursor-pointer"
+              >
+                <Music className="w-4 h-4 text-[#FF6B00] shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-medium text-white truncate">
+                    {audioFileName
+                      ? audioFileName
+                      : isDemoMode
+                        ? 'Demo Tandav Beat (Active)'
+                        : 'Upload MP4 or Audio Track'}
+                  </div>
+                  <div className="text-[11px] text-slate-400">MP4, MP3, WAV, or OGG</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={onPlayDemoBeat}
+                className="w-full px-3.5 py-2 rounded-lg border border-[#FF6B00]/35 bg-[#FF6B00]/10 hover:bg-[#FF6B00]/20 disabled:opacity-45 text-xs font-semibold text-[#FF8C38] flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Flame className="w-3.5 h-3.5" />
+                <span>Play Demo Tandav Beat</span>
+              </button>
+            </div>
+
+            {hasSourceVideo && (
+              <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white/[0.03] border border-white/10 cursor-pointer">
+                <span className="flex items-center gap-2 text-xs text-slate-200">
+                  <Film className="w-3.5 h-3.5 text-[#00F0FF]" />
+                  <span>Use MP4 Video as Backdrop</span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={settings.useSourceVideoBg}
+                  onChange={(e) => onUpdateSettings({ useSourceVideoBg: e.target.checked })}
+                  className="accent-[#00F0FF] w-4 h-4 cursor-pointer"
+                />
+              </label>
+            )}
+
+            {/* Cover Artwork Upload */}
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) onArtworkUpload(file);
+                e.target.value = '';
+              }}
+            />
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => imageInputRef.current?.click()}
+                className="flex-1 min-w-0 px-3.5 py-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/10 text-left flex items-center gap-3 transition-colors cursor-pointer"
+              >
+                <ImageIcon className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-medium text-white truncate">
+                    {artworkFileName
+                      ? artworkFileName
+                      : autoArtworkLabel || 'Auto Cover Artwork'}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {artworkFileName
+                      ? 'Custom cover · Click to replace'
+                      : 'Auto-generated · Click to override'}
+                  </div>
+                </div>
+              </button>
+
+              {artworkFileName && (
+                <button
+                  type="button"
+                  onClick={onClearArtwork}
+                  title="Revert to auto-generated cover artwork"
+                  aria-label="Revert to auto-generated cover artwork"
+                  className="p-2.5 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-red-500/15 hover:border-red-500/30 text-slate-400 hover:text-red-300 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            {/* Center Emblem / Channel Logo Upload */}
+            <input
+              ref={emblemInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) onEmblemUpload(file);
+                e.target.value = '';
+              }}
+            />
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => emblemInputRef.current?.click()}
+                className="flex-1 min-w-0 px-3.5 py-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/10 text-left flex items-center gap-3 transition-colors cursor-pointer"
+              >
+                <Shield className="w-4 h-4 text-[#FF8C38] shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-medium text-white truncate">
+                    {emblemFileName
+                      ? emblemFileName
+                      : autoEmblemLabel || 'Auto Sacred Shiva Emblem'}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {emblemFileName
+                      ? 'Custom emblem · Click to replace'
+                      : 'Auto-generated · Click to override'}
+                  </div>
+                </div>
+              </button>
+
+              {emblemFileName && (
+                <button
+                  type="button"
+                  onClick={onClearEmblem}
+                  title="Revert to auto-generated Shiva emblem"
+                  aria-label="Revert to auto-generated Shiva emblem"
+                  className="p-2.5 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-red-500/15 hover:border-red-500/30 text-slate-400 hover:text-red-300 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </section>
+
+          {/* Aspect Ratio */}
+          <section className="space-y-2.5 pt-4 border-t border-white/10">
+            <h2 className="text-xs font-semibold text-slate-300 tracking-wide">Export Format</h2>
+            <div className="grid grid-cols-2 gap-2 p-1 rounded-lg bg-[#07090F] border border-white/10">
+              {(['16:9', '9:16'] as AspectRatioMode[]).map((ratio) => {
+                const active = settings.aspectRatio === ratio;
+                return (
+                  <button
+                    key={ratio}
+                    type="button"
+                    disabled={isExporting}
+                    onClick={() => onUpdateSettings({ aspectRatio: ratio })}
+                    className={`px-3 py-2 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                      active
+                        ? 'bg-white/12 text-white border border-white/15'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {ratio === '16:9' ? (
+                      <Monitor className="w-3.5 h-3.5 text-[#00F0FF]" />
+                    ) : (
+                      <Smartphone className="w-3.5 h-3.5 text-[#FF6B00]" />
+                    )}
+                    <span>{ratio === '16:9' ? '16:9 YouTube' : '9:16 Shorts'}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 p-1 rounded-lg bg-[#07090F] border border-white/10">
+              {(
+                [
+                  { id: 'fast-hd', label: '720p Fast HD' },
+                  { id: 'full-hd', label: '1080p Full HD' },
+                ] as Array<{ id: ExportQualityMode; label: string }>
+              ).map((q) => {
+                const active = settings.exportQuality === q.id;
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    disabled={isExporting}
+                    onClick={() => onUpdateSettings({ exportQuality: q.id })}
+                    className={`px-3 py-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                      active
+                        ? 'bg-[#00F0FF]/15 text-[#00F0FF] border border-[#00F0FF]/35'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {q.label}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Song Color & Animation Theme */}
+          <section className="space-y-2.5 pt-4 border-t border-white/10">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xs font-semibold text-slate-300 tracking-wide">
+                Song Theme & Color
+              </h2>
+              <button
+                type="button"
+                onClick={onShuffleSongTheme}
+                className="flex items-center gap-1.5 text-[11px] font-medium text-[#00F0FF] hover:text-white transition-colors cursor-pointer"
+              >
+                <Shuffle className="w-3 h-3" />
+                <span>New Variation</span>
+              </button>
+            </div>
+
+            {settings.customPalette && (
+              <div className="p-2.5 rounded-lg bg-white/[0.04] border border-white/10 flex items-center justify-between gap-2">
+                <span className="text-xs text-slate-200 font-medium truncate">
+                  {settings.customPalette.themeLabel}
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full"
+                    style={{ backgroundColor: settings.customPalette.primaryColor }}
+                  />
+                  <span
+                    className="w-2.5 h-2.5 rounded-full"
+                    style={{ backgroundColor: settings.customPalette.secondaryColor }}
+                  />
+                  <span
+                    className="w-2.5 h-2.5 rounded-full"
+                    style={{ backgroundColor: settings.customPalette.accentColor }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              {MOOD_PRESET_LIST.map((preset) => {
+                const active = !settings.customPalette && settings.presetId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => onSelectPreset(preset.id)}
+                    className={`w-full text-left p-3 rounded-lg border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-white/[0.08] border-[#FF6B00]/60'
+                        : 'bg-white/[0.02] border-white/10 hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-white">{preset.name}</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full"
+                          style={{ backgroundColor: preset.primaryColor }}
+                        />
+                        <span
+                          className="w-2.5 h-2.5 rounded-full"
+                          style={{ backgroundColor: preset.secondaryColor }}
+                        />
+                      </div>
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">{preset.genreTag}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Sacred Geometry Animation */}
+          <section className="space-y-2.5 pt-4 border-t border-white/10">
+            <h2 className="text-xs font-semibold text-slate-300 tracking-wide">
+              Sacred Animation Motif
+            </h2>
+            <div className="grid grid-cols-2 gap-1.5">
+              {GEOMETRY_OPTIONS.map((opt) => {
+                const active = settings.geometryMotif === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ geometryMotif: opt.id })}
+                    className={`px-3 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'bg-[#FF6B00]/15 border-[#FF6B00]/60 text-[#FF8C38]'
+                        : 'bg-white/[0.03] border-white/10 text-slate-300 hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Next-Level FX Toggles */}
+          <section className="space-y-2 pt-4 border-t border-white/10">
+            <h2 className="text-xs font-semibold text-slate-300 tracking-wide">
+              Cinematic Visual FX
+            </h2>
+            <div className="grid grid-cols-2 gap-1.5">
+              {[
+                { key: 'enableWarpTunnel' as const, label: '3D Warp Tunnel' },
+                { key: 'enableGodRays' as const, label: 'God Rays' },
+                { key: 'enableChromaticDrop' as const, label: 'Bass Drop Pulse' },
+                { key: 'enableReactiveFrame' as const, label: 'Reactive Frame' },
+              ].map((fx) => {
+                const active = settings[fx.key];
+                return (
+                  <button
+                    key={fx.key}
+                    type="button"
+                    onClick={() => onUpdateSettings({ [fx.key]: !active })}
+                    className={`px-3 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'bg-[#00F0FF]/12 border-[#00F0FF]/45 text-[#00F0FF]'
+                        : 'bg-white/[0.02] border-white/10 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {fx.label}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Visualizer Style */}
+          <section className="space-y-2.5 pt-4 border-t border-white/10">
+            <h2 className="text-xs font-semibold text-slate-300 tracking-wide">Visualizer Style</h2>
+            <div className="grid grid-cols-2 gap-1.5">
+              {VISUALIZER_OPTIONS.map((opt) => {
+                const active = settings.visualizerStyle === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ visualizerStyle: opt.id })}
+                    className={`px-3 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'bg-[#00F0FF]/15 border-[#00F0FF]/50 text-[#00F0FF]'
+                        : 'bg-white/[0.03] border-white/10 text-slate-300 hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Reactivity Sliders */}
+          <section className="space-y-4 pt-4 border-t border-white/10">
+            <h2 className="text-xs font-semibold text-slate-300 tracking-wide">
+              Animation Reactivity
+            </h2>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <label htmlFor="bass-slider" className="text-slate-300">
+                  Bass Pulse Intensity
+                </label>
+                <span className="font-mono text-slate-400 tabular-nums">
+                  {Math.round(settings.bassPulseIntensity * 100)}%
+                </span>
+              </div>
+              <input
+                id="bass-slider"
+                type="range"
+                min={0.2}
+                max={2.0}
+                step={0.05}
+                value={settings.bassPulseIntensity}
+                onChange={(e) => onUpdateSettings({ bassPulseIntensity: Number(e.target.value) })}
+                className="studio-slider w-full"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <label htmlFor="particle-slider" className="text-slate-300">
+                  Particle Density
+                </label>
+                <span className="font-mono text-slate-400 tabular-nums">
+                  {Math.round(settings.particleDensity * 100)}%
+                </span>
+              </div>
+              <input
+                id="particle-slider"
+                type="range"
+                min={0.1}
+                max={2.0}
+                step={0.05}
+                value={settings.particleDensity}
+                onChange={(e) => onUpdateSettings({ particleDensity: Number(e.target.value) })}
+                className="studio-slider studio-slider-cyan w-full"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <label htmlFor="glow-slider" className="text-slate-300">
+                  Glow Strength
+                </label>
+                <span className="font-mono text-slate-400 tabular-nums">
+                  {Math.round(settings.glowStrength * 100)}%
+                </span>
+              </div>
+              <input
+                id="glow-slider"
+                type="range"
+                min={0}
+                max={2.0}
+                step={0.05}
+                value={settings.glowStrength}
+                onChange={(e) => onUpdateSettings({ glowStrength: Number(e.target.value) })}
+                className="studio-slider w-full"
+              />
+            </div>
+          </section>
+
+          {/* Typography Overlay */}
+          <section className="space-y-3 pt-4 border-t border-white/10 pb-2">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-semibold text-slate-300 tracking-wide">
+                Typography & Mantra
+              </h2>
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ showOverlay: !settings.showOverlay })}
+                className="flex items-center gap-1.5 text-xs text-slate-300 hover:text-white transition-colors cursor-pointer"
+              >
+                {settings.showOverlay ? (
+                  <>
+                    <Eye className="w-3.5 h-3.5 text-[#00F0FF]" />
+                    <span>Visible</span>
+                  </>
+                ) : (
+                  <>
+                    <EyeOff className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Hidden</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              <div>
+                <label htmlFor="track-title-input" className="block text-[11px] text-slate-400 mb-1">
+                  Track Title
+                </label>
+                <input
+                  id="track-title-input"
+                  type="text"
+                  value={settings.trackTitle}
+                  onChange={(e) => onUpdateSettings({ trackTitle: e.target.value })}
+                  placeholder="MAHAKAL KA TANDAV"
+                  className="w-full px-3 py-2 rounded-lg bg-[#07090F] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#FF6B00]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="channel-subtitle-input"
+                  className="block text-[11px] text-slate-400 mb-1"
+                >
+                  Channel Subtitle
+                </label>
+                <input
+                  id="channel-subtitle-input"
+                  type="text"
+                  value={settings.channelSubtitle}
+                  onChange={(e) => onUpdateSettings({ channelSubtitle: e.target.value })}
+                  placeholder="SHIVA FREQUENCY"
+                  className="w-full px-3 py-2 rounded-lg bg-[#07090F] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00F0FF]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="mantra-input" className="block text-[11px] text-slate-400 mb-1">
+                  Sacred Mantra / Caption
+                </label>
+                <input
+                  id="mantra-input"
+                  type="text"
+                  value={settings.mantraCaption}
+                  onChange={(e) => onUpdateSettings({ mantraCaption: e.target.value })}
+                  placeholder="ॐ नमः शिवाय · हर हर महादेव"
+                  className="w-full px-3 py-2 rounded-lg bg-[#07090F] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00F0FF]"
+                />
+              </div>
+            </div>
+          </section>
+        </div>
+      </aside>
+    );
+  }
+);

@@ -1,0 +1,172 @@
+import 'dotenv/config';
+import express from 'express';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { createServer as createViteServer } from 'vite';
+import { GoogleGenAI, Type } from '@google/genai';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 3000;
+const isProduction = process.env.NODE_ENV === 'production';
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: '1mb' }));
+
+  app.post('/api/ai-setup', async (req, res) => {
+    const theme = typeof req.body?.theme === 'string' ? req.body.theme.trim() : '';
+
+    if (!theme) {
+      res.status(400).json({ error: 'Please enter a song name or Shiv Puran theme.' });
+      return;
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+      res.status(500).json({
+        error: 'Gemini API key is not configured. Please verify your key in Settings > Secrets.',
+      });
+      return;
+    }
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: `You are an expert devotional & cinematic music video producer and YouTube growth strategist for the channel "SHIVA FREQUENCY".
+Analyze this song name or Shiv Puran theme: "${theme}"
+
+Choose the single best visual mood preset from these exact IDs:
+- "tandav-fire" (Heavy Bass / Rap / Hip-Hop / Intense Tandav energy)
+- "mahakal-storm" (Aggressive Trap / Dark / Rudra / Kaal Bhairav lightning energy)
+- "kailash-dhyan" (Calm Devotional / Ambient / Om Namah Shivaya / Meditation)
+- "cosmic-neon" (Psytrance / Futuristic / Shiv Shakti / Cosmic space energy)
+
+Choose the best audio visualizer style from these exact values:
+- "circular"
+- "bars"
+- "mirror"
+- "both"
+
+Provide:
+- trackTitle: Crisp uppercase Track Title for the video canvas overlay (2-5 impactful words).
+- youtubeTitle: High-CTR YouTube Title (under 95 chars).
+- youtubeDescription: Engaging Hinglish/English YouTube description including a timestamps placeholder (e.g. 00:00 Intro / Mantra Awakening, 00:30 Bass Drop / Main Frequency) and #ShivaFrequency hashtags.
+- hashtags: 8-12 targeted hashtags starting with #.
+- youtubeTags: Array of 12-15 high-volume YouTube search tags (plain keywords without #).`,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              presetId: {
+                type: Type.STRING,
+                description:
+                  'One of: tandav-fire, mahakal-storm, kailash-dhyan, cosmic-neon',
+              },
+              trackTitle: {
+                type: Type.STRING,
+                description: 'Short, impactful uppercase title for the video canvas overlay.',
+              },
+              visualizerStyle: {
+                type: Type.STRING,
+                description: 'One of: circular, bars, mirror, both',
+              },
+              youtubeTitle: {
+                type: Type.STRING,
+                description: 'High-CTR YouTube video title under 95 characters.',
+              },
+              youtubeDescription: {
+                type: Type.STRING,
+                description: 'Engaging Hinglish/English YouTube description with timestamps placeholder and #ShivaFrequency hashtags.',
+              },
+              hashtags: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: 'List of YouTube hashtags starting with #.',
+              },
+              youtubeTags: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: 'Array of 12-15 high-volume YouTube keyword tags.',
+              },
+            },
+            required: [
+              'presetId',
+              'trackTitle',
+              'visualizerStyle',
+              'youtubeTitle',
+              'youtubeDescription',
+              'hashtags',
+              'youtubeTags',
+            ],
+          },
+        },
+      });
+
+      const rawText = (response.text ?? '').trim();
+      if (!rawText) {
+        res.status(502).json({ error: 'Empty response received from Gemini.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawText);
+      const validPresets = ['tandav-fire', 'mahakal-storm', 'kailash-dhyan', 'cosmic-neon'];
+      const validVisualizers = ['circular', 'bars', 'mirror', 'both'];
+
+      res.json({
+        presetId: validPresets.includes(parsed.presetId) ? parsed.presetId : 'tandav-fire',
+        trackTitle: String(parsed.trackTitle || theme).toUpperCase().slice(0, 48),
+        visualizerStyle: validVisualizers.includes(parsed.visualizerStyle)
+          ? parsed.visualizerStyle
+          : 'both',
+        youtubeTitle: String(parsed.youtubeTitle || theme),
+        youtubeDescription: String(parsed.youtubeDescription || ''),
+        hashtags: Array.isArray(parsed.hashtags)
+          ? parsed.hashtags.map((h: unknown) => {
+              const s = String(h).trim();
+              return s.startsWith('#') ? s : `#${s}`;
+            })
+          : ['#ShivaFrequency', '#Mahakal', '#HarHarMahadev'],
+        youtubeTags: Array.isArray(parsed.youtubeTags)
+          ? parsed.youtubeTags.map((t: unknown) => String(t).replace(/^#/, '').trim()).filter(Boolean)
+          : ['Shiva Frequency', 'Mahakal Tandav', 'Shiv Bass Boosted', 'Devotional Music'],
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Failed to generate AI setup.';
+      console.error('Gemini AI Setup Error:', error);
+      res.status(500).json({ error: message });
+    }
+  });
+
+  if (!isProduction) {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`SHIVA FREQUENCY Studio running at http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();

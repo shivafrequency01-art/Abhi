@@ -1,0 +1,6 @@
+{
+  "name": "SHIVA FREQUENCY — Audio-to-Video Studio",
+  "description": "High-performance 60fps audio-reactive devotional & cinematic music visualizer studio with Web Audio synthesis, 16:9 & 9:16 MediaRecorder export, and Gemini YouTube SEO auto-setup.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

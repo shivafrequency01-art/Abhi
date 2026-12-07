@@ -1,0 +1,679 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Sparkles,
+  Youtube,
+  UploadCloud,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  ExternalLink,
+  Download,
+  KeyRound,
+  Film,
+  X,
+} from 'lucide-react';
+import { AiSetupResponse } from '../types/studio';
+import { MOOD_PRESETS } from '../presets/moodPresets';
+import {
+  isGoogleIdentityReady,
+  isInsideIframe,
+  loadGoogleIdentityScript,
+  requestYouTubeAccessToken,
+  uploadVideoToYouTube,
+  YouTubePrivacyStatus,
+} from '../utils/youtubeUploader';
+
+export interface RenderedVideoAsset {
+  blob: Blob;
+  url: string;
+  filename: string;
+}
+
+interface YouTubeStudioPanelProps {
+  isOpen: boolean;
+  hasAudio: boolean;
+  isExporting: boolean;
+  exportProgress: number;
+  renderedVideo: RenderedVideoAsset | null;
+  defaultTitle: string;
+  onClose: () => void;
+  onRenderVideo: () => void;
+  onDownloadRendered: () => void;
+  onApplyAiSetup: (setup: AiSetupResponse) => void;
+  onNotify: (type: 'error' | 'success', message: string) => void;
+}
+
+const YT_CLIENT_ID_STORAGE_KEY = 'shiva_freq_yt_client_id';
+
+export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
+  ({
+    isOpen,
+    hasAudio,
+    isExporting,
+    exportProgress,
+    renderedVideo,
+    defaultTitle,
+    onClose,
+    onRenderVideo,
+    onDownloadRendered,
+    onApplyAiSetup,
+    onNotify,
+  }) => {
+    const [themeTopic, setThemeTopic] = useState('');
+    const [seoLoading, setSeoLoading] = useState(false);
+    const [seoSummary, setSeoSummary] = useState<string | null>(null);
+
+    const [clientId, setClientId] = useState(() => {
+      try {
+        return localStorage.getItem(YT_CLIENT_ID_STORAGE_KEY) || '';
+      } catch {
+        return '';
+      }
+    });
+    const [accessToken, setAccessToken] = useState<string | null>(null);
+    const [connectingYt, setConnectingYt] = useState(false);
+    const [connectError, setConnectError] = useState<string | null>(null);
+    const [gisReady, setGisReady] = useState(() => isGoogleIdentityReady());
+    const [inIframe] = useState(() => isInsideIframe());
+
+    const [ytTitle, setYtTitle] = useState(defaultTitle);
+    const prevDefaultTitleRef = useRef(defaultTitle);
+    const [ytDescription, setYtDescription] = useState(
+      'Feel the sacred vibration of SHIVA FREQUENCY.\n\nTimestamps:\n00:00 Intro · Mantra Awakening\n00:30 Bass Drop · Tandav Resonance\n\n#ShivaFrequency #HarHarMahadev #Mahakal'
+    );
+    const [ytTagsText, setYtTagsText] = useState(
+      'Shiva Frequency, Mahakal Tandav, Shiv Bass Boosted, Devotional Music, Om Namah Shivaya'
+    );
+    const [privacyStatus, setPrivacyStatus] = useState<YouTubePrivacyStatus>('private');
+    const [categoryId, setCategoryId] = useState('10');
+
+    const [isUploading, setIsUploading] = useState(false);
+    const [uploadProgress, setUploadProgress] = useState(0);
+    const [uploadError, setUploadError] = useState<string | null>(null);
+    const [uploadResult, setUploadResult] = useState<{
+      videoId: string;
+      studioUrl: string;
+      watchUrl: string;
+    } | null>(null);
+
+    useEffect(() => {
+      let active = true;
+      loadGoogleIdentityScript()
+        .then(() => {
+          if (active) setGisReady(true);
+        })
+        .catch(() => {
+          if (active) setGisReady(false);
+        });
+      return () => {
+        active = false;
+      };
+    }, []);
+
+    useEffect(() => {
+      if (accessToken || renderedVideo) {
+        setUploadError(null);
+      }
+    }, [accessToken, renderedVideo]);
+
+    useEffect(() => {
+      setYtTitle((prev) =>
+        prev === prevDefaultTitleRef.current || !prev.trim() ? defaultTitle : prev
+      );
+      prevDefaultTitleRef.current = defaultTitle;
+    }, [defaultTitle]);
+
+    useEffect(() => {
+      try {
+        localStorage.setItem(YT_CLIENT_ID_STORAGE_KEY, clientId);
+      } catch {
+        // Ignore storage errors
+      }
+    }, [clientId]);
+
+    if (!isOpen) return null;
+
+    const handleGenerateSeo = async (e: React.FormEvent) => {
+      e.preventDefault();
+      const query = (themeTopic || defaultTitle).trim();
+      if (!query) {
+        onNotify('error', 'Enter a song theme or topic for Gemini SEO.');
+        return;
+      }
+
+      setSeoLoading(true);
+      try {
+        const res = await fetch('/api/ai-setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ theme: query }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.error || 'Failed to generate YouTube SEO.');
+        }
+
+        const setup = data as AiSetupResponse;
+        onApplyAiSetup(setup);
+
+        const hashtagsLine = setup.hashtags?.length ? `\n\n${setup.hashtags.join(' ')}` : '';
+        const desc = setup.youtubeDescription.includes('#')
+          ? setup.youtubeDescription
+          : `${setup.youtubeDescription}${hashtagsLine}`;
+
+        setYtTitle(setup.youtubeTitle);
+        setYtDescription(desc);
+        const tags =
+          setup.youtubeTags && setup.youtubeTags.length > 0
+            ? setup.youtubeTags
+            : setup.hashtags.map((h) => h.replace(/^#/, ''));
+        setYtTagsText(tags.join(', '));
+
+        const presetName = MOOD_PRESETS[setup.presetId]?.name ?? setup.presetId;
+        setSeoSummary(`${presetName} · ${setup.trackTitle}`);
+        onNotify('success', `Applied ${presetName} preset and populated YouTube SEO.`);
+      } catch (err) {
+        onNotify('error', err instanceof Error ? err.message : 'Gemini SEO request failed.');
+      } finally {
+        setSeoLoading(false);
+      }
+    };
+
+    const handleConnectYouTube = async () => {
+      setConnectError(null);
+      setUploadError(null);
+
+      const trimmedId = clientId.trim();
+      if (!trimmedId) {
+        const msg = 'Google Cloud OAuth 2.0 Client ID is required. Paste your Client ID above first.';
+        setConnectError(msg);
+        onNotify('error', msg);
+        return;
+      }
+
+      setConnectingYt(true);
+      try {
+        if (!isGoogleIdentityReady()) {
+          await loadGoogleIdentityScript();
+        }
+
+        if (!isGoogleIdentityReady()) {
+          throw new Error(
+            'Google Identity Services (window.google) is not loaded yet. Please wait a moment, disable ad-blockers, or open in a new tab.'
+          );
+        }
+
+        setGisReady(true);
+        const token = await requestYouTubeAccessToken(trimmedId);
+        setAccessToken(token);
+        setConnectError(null);
+        onNotify('success', 'Connected to your YouTube channel.');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Could not connect to YouTube.';
+        setConnectError(msg);
+        onNotify('error', msg);
+      } finally {
+        setConnectingYt(false);
+      }
+    };
+
+    const handleUploadToYouTube = async () => {
+      setUploadError(null);
+
+      if (!accessToken) {
+        const msg = 'Connect your YouTube channel first before uploading.';
+        setUploadError(msg);
+        onNotify('error', msg);
+        return;
+      }
+      if (!renderedVideo) {
+        const msg = 'No rendered video found. Click "Render Video for Upload" above first.';
+        setUploadError(msg);
+        onNotify('error', msg);
+        return;
+      }
+      if (!ytTitle.trim()) {
+        const msg = 'Please enter a YouTube title before uploading.';
+        setUploadError(msg);
+        onNotify('error', msg);
+        return;
+      }
+
+      setIsUploading(true);
+      setUploadProgress(1);
+      setUploadResult(null);
+
+      try {
+        const tags = ytTagsText
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean);
+
+        const result = await uploadVideoToYouTube({
+          accessToken,
+          videoBlob: renderedVideo.blob,
+          title: ytTitle,
+          description: ytDescription,
+          tags,
+          privacyStatus,
+          categoryId,
+          onProgress: setUploadProgress,
+        });
+
+        setUploadResult(result);
+        setUploadError(null);
+        onNotify('success', 'Video uploaded directly to YouTube.');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'YouTube upload failed.';
+        if (msg.toLowerCase().includes('expired')) {
+          setAccessToken(null);
+        }
+        setUploadError(msg);
+        onNotify('error', msg);
+      } finally {
+        setIsUploading(false);
+      }
+    };
+
+    const videoSizeMb = renderedVideo
+      ? (renderedVideo.blob.size / (1024 * 1024)).toFixed(1)
+      : null;
+
+    return (
+      <aside className="order-3 w-full lg:w-[320px] xl:w-[355px] shrink-0 border-t lg:border-t-0 lg:border-l border-white/10 bg-[#0A0E18]/85 backdrop-blur-xl flex flex-col lg:h-full lg:min-h-0 lg:overflow-y-auto studio-scroll">
+        <div className="p-5 space-y-5">
+          {/* Panel Header */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Youtube className="w-4 h-4 text-[#FF6B00] shrink-0" />
+              <h2 className="text-xs font-semibold text-white tracking-wide truncate">
+                AI SEO & YouTube Upload
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close YouTube Studio panel"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* 1. Gemini Auto-SEO & Preset */}
+          <section className="space-y-3 pt-3 border-t border-white/10">
+            <form onSubmit={handleGenerateSeo} className="space-y-2.5">
+              <label htmlFor="yt-theme-topic" className="block text-xs font-medium text-slate-300">
+                Song Theme / Topic
+              </label>
+              <input
+                id="yt-theme-topic"
+                type="text"
+                value={themeTopic}
+                onChange={(e) => setThemeTopic(e.target.value)}
+                placeholder="Mahakal Ka Tandav - Heavy Bass Hip-Hop"
+                className="w-full px-3 py-2 rounded-lg bg-[#07090F] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00F0FF]"
+              />
+              <button
+                type="submit"
+                disabled={seoLoading}
+                className="w-full px-3.5 py-2.5 rounded-lg border border-[#00F0FF]/40 bg-[#00F0FF]/12 hover:bg-[#00F0FF]/20 disabled:opacity-45 text-xs font-semibold text-[#00F0FF] flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                {seoLoading ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Generating SEO & Preset...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Auto-Generate SEO & Preset</span>
+                  </>
+                )}
+              </button>
+            </form>
+
+            {seoSummary && (
+              <p className="text-[11px] text-slate-400 truncate">
+                Applied <span className="text-[#00F0FF]">·</span> {seoSummary}
+              </p>
+            )}
+          </section>
+
+          {/* 2. Rendered Video Status */}
+          <section className="space-y-2.5 pt-3 border-t border-white/10">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-slate-300">Ready Video File</span>
+              {renderedVideo && videoSizeMb && (
+                <span className="font-mono text-[11px] text-[#00F0FF] tabular-nums">
+                  {videoSizeMb} MB
+                </span>
+              )}
+            </div>
+
+            {renderedVideo ? (
+              <div className="p-3 rounded-lg bg-white/[0.04] border border-white/10 space-y-2.5">
+                <div className="flex items-center gap-2 text-xs text-emerald-300">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{renderedVideo.filename}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onDownloadRendered}
+                    className="flex-1 px-3 py-2 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[#00F0FF]" />
+                    <span>Download Copy</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!hasAudio || isExporting}
+                    onClick={onRenderVideo}
+                    className="px-3 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs text-slate-300 hover:text-white disabled:opacity-40 transition-colors cursor-pointer"
+                  >
+                    Re-render
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="p-3 rounded-lg bg-[#07090F] border border-white/10 space-y-2.5">
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Render once to download locally or upload directly to YouTube without re-recording.
+                </p>
+                <button
+                  type="button"
+                  disabled={!hasAudio || isExporting}
+                  onClick={onRenderVideo}
+                  className="w-full px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/15 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-white flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  {isExporting ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF8C38]" />
+                      <span className="font-mono tabular-nums">
+                        Rendering {exportProgress}%
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Film className="w-3.5 h-3.5 text-[#FF8C38]" />
+                      <span>Render Video for Upload</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </section>
+
+          {/* 3. YouTube OAuth Settings */}
+          <section className="space-y-2.5 pt-3 border-t border-white/10">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-300">YouTube API Settings</span>
+              <span
+                className={`flex items-center gap-1 text-[11px] font-medium ${
+                  accessToken ? 'text-emerald-400' : 'text-slate-400'
+                }`}
+              >
+                {accessToken ? (
+                  <>
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>Connected to YouTube</span>
+                  </>
+                ) : (
+                  <>
+                    <AlertCircle className="w-3 h-3" />
+                    <span>Not Connected</span>
+                  </>
+                )}
+              </span>
+            </div>
+
+            {inIframe && (
+              <div className="p-2.5 rounded-lg bg-amber-950/50 border border-amber-500/35 text-[11px] text-amber-200 space-y-1.5 leading-relaxed">
+                <p>
+                  You are running inside an embedded preview iframe. Google Login popups often fail
+                  in iframes — open the deployed app in a new tab for Google Login to work.
+                </p>
+                <a
+                  href={typeof window !== 'undefined' ? window.location.href : '#'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-semibold text-[#00F0FF] hover:underline"
+                >
+                  <span>Open App in New Tab</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="yt-client-id" className="block text-[11px] text-slate-400 mb-1">
+                Google Cloud OAuth 2.0 Client ID
+              </label>
+              <div className="relative">
+                <KeyRound className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="yt-client-id"
+                  type="text"
+                  value={clientId}
+                  onChange={(e) => {
+                    setClientId(e.target.value);
+                    if (connectError) setConnectError(null);
+                  }}
+                  placeholder="123456789-abc.apps.googleusercontent.com"
+                  className="w-full pl-8 pr-3 py-2 rounded-lg bg-[#07090F] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#FF6B00]"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={connectingYt}
+                onClick={() => void handleConnectYouTube()}
+                className="flex-1 px-3.5 py-2 rounded-lg border border-white/15 bg-white/[0.06] hover:bg-white/[0.11] disabled:opacity-45 text-xs font-semibold text-white flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                {connectingYt ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Connecting...</span>
+                  </>
+                ) : (
+                  <>
+                    <Youtube className="w-3.5 h-3.5 text-[#FF6B00]" />
+                    <span>{accessToken ? 'Reconnect Channel' : 'Connect YouTube Channel'}</span>
+                  </>
+                )}
+              </button>
+
+              {accessToken && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccessToken(null);
+                    setConnectError(null);
+                  }}
+                  className="px-3 py-2 rounded-lg border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] text-xs text-slate-400 hover:text-white transition-colors cursor-pointer"
+                >
+                  Sign Out
+                </button>
+              )}
+            </div>
+
+            {!gisReady && !connectError && (
+              <p className="text-[11px] text-slate-400">
+                Loading Google Sign-In script (accounts.google.com/gsi/client)...
+              </p>
+            )}
+
+            {connectError && (
+              <div
+                role="alert"
+                className="p-2.5 rounded-lg bg-red-950/70 border border-red-500/40 flex items-start gap-2 text-[11px] text-red-200 leading-relaxed"
+              >
+                <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+                <span>{connectError}</span>
+              </div>
+            )}
+          </section>
+
+          {/* 4. YouTube Upload Form */}
+          <section className="space-y-3 pt-3 border-t border-white/10 pb-2">
+            <h3 className="text-xs font-semibold text-slate-300">Video Metadata</h3>
+
+            <div>
+              <label htmlFor="yt-title-input" className="block text-[11px] text-slate-400 mb-1">
+                YouTube Title
+              </label>
+              <input
+                id="yt-title-input"
+                type="text"
+                maxLength={100}
+                value={ytTitle}
+                onChange={(e) => setYtTitle(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-[#07090F] border border-white/15 text-xs text-white focus:outline-none focus:border-[#00F0FF]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="yt-desc-input" className="block text-[11px] text-slate-400 mb-1">
+                Description
+              </label>
+              <textarea
+                id="yt-desc-input"
+                rows={4}
+                value={ytDescription}
+                onChange={(e) => setYtDescription(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-[#07090F] border border-white/15 text-xs text-white focus:outline-none focus:border-[#00F0FF] studio-scroll resize-y"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="yt-tags-input" className="block text-[11px] text-slate-400 mb-1">
+                Tags (comma-separated)
+              </label>
+              <input
+                id="yt-tags-input"
+                type="text"
+                value={ytTagsText}
+                onChange={(e) => setYtTagsText(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-[#07090F] border border-white/15 text-xs text-white focus:outline-none focus:border-[#00F0FF]"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label htmlFor="yt-privacy" className="block text-[11px] text-slate-400 mb-1">
+                  Privacy
+                </label>
+                <select
+                  id="yt-privacy"
+                  value={privacyStatus}
+                  onChange={(e) => setPrivacyStatus(e.target.value as YouTubePrivacyStatus)}
+                  className="w-full px-2.5 py-2 rounded-lg bg-[#07090F] border border-white/15 text-xs text-white focus:outline-none focus:border-[#00F0FF]"
+                >
+                  <option value="private">Private</option>
+                  <option value="unlisted">Unlisted</option>
+                  <option value="public">Public</option>
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="yt-category" className="block text-[11px] text-slate-400 mb-1">
+                  Category
+                </label>
+                <select
+                  id="yt-category"
+                  value={categoryId}
+                  onChange={(e) => setCategoryId(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-lg bg-[#07090F] border border-white/15 text-xs text-white focus:outline-none focus:border-[#00F0FF]"
+                >
+                  <option value="10">Music (10)</option>
+                  <option value="24">Entertainment (24)</option>
+                  <option value="22">People & Blogs (22)</option>
+                </select>
+              </div>
+            </div>
+
+            {isUploading && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-300">Uploading to YouTube</span>
+                  <span className="font-mono text-[#00F0FF] tabular-nums">{uploadProgress}%</span>
+                </div>
+                <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-[#FF6B00] transition-all duration-150"
+                    style={{ width: `${uploadProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={isUploading || isExporting}
+              onClick={() => void handleUploadToYouTube()}
+              className={`w-full px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                renderedVideo && accessToken
+                  ? 'bg-[#FF6B00] hover:bg-[#FF8124] text-white shadow-[0_0_20px_rgba(255,107,0,0.28)]'
+                  : 'bg-[#FF6B00]/35 hover:bg-[#FF6B00]/50 border border-[#FF6B00]/40 text-orange-100'
+              }`}
+            >
+              {isUploading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span className="font-mono tabular-nums">Uploading {uploadProgress}%</span>
+                </>
+              ) : (
+                <>
+                  <UploadCloud className="w-4 h-4" />
+                  <span>Upload Directly to YouTube</span>
+                </>
+              )}
+            </button>
+
+            {uploadError && (
+              <div
+                role="alert"
+                className="p-2.5 rounded-lg bg-red-950/70 border border-red-500/40 flex items-start gap-2 text-[11px] text-red-200 leading-relaxed"
+              >
+                <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+                <span>{uploadError}</span>
+              </div>
+            )}
+
+            {uploadResult && (
+              <div className="p-3.5 rounded-lg bg-emerald-950/60 border border-emerald-500/40 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-emerald-200">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>Published to YouTube</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-xs">
+                  <a
+                    href={uploadResult.studioUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[#00F0FF] hover:underline flex items-center gap-1 font-medium"
+                  >
+                    <span>Open in YouTube Studio</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                  <a
+                    href={uploadResult.watchUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-slate-300 hover:text-white hover:underline flex items-center gap-1"
+                  >
+                    <span>Watch Video</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+      </aside>
+    );
+  }
+);
