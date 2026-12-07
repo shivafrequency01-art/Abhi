@@ -38,6 +38,7 @@ import {
   getSavedYouTubeCredentials,
   isInsideIframe,
   isTokenExpiredOrExpiring,
+  parseAndApplyConnectionCode,
   saveYouTubeCredentials,
   uploadVideoToYouTube,
   YouTubePrivacyStatus,
@@ -131,6 +132,7 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
     const [connectingYt, setConnectingYt] = useState(false);
     const [connectSecondsLeft, setConnectSecondsLeft] = useState(30);
     const [connectError, setConnectError] = useState<string | null>(null);
+    const [connectionCodeInput, setConnectionCodeInput] = useState('');
     const [inIframe] = useState(() => isInsideIframe());
 
     const initialLiveTitle = buildLiveYouTubeTitle(DEFAULT_MAIN_TOPIC, detectedStyle);
@@ -469,6 +471,22 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
     const handleCancelConnect = () => {
       setConnectingYt(false);
       setConnectError(null);
+    };
+
+    const handleApplyConnectionCode = () => {
+      setConnectError(null);
+      try {
+        const applied = parseAndApplyConnectionCode(connectionCodeInput);
+        setAccessToken(applied.accessToken);
+        setChannelTitle(applied.channelTitle);
+        setConnectingYt(false);
+        setConnectionCodeInput('');
+        onNotify('success', `Connected to ${applied.channelTitle}`);
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Invalid Connection Code.';
+        setConnectError(msg);
+      }
     };
 
     const handleUploadToYouTube = async () => {
@@ -939,6 +957,37 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                     Sign Out
                   </button>
                 )}
+              </div>
+            )}
+
+            {!accessToken && (
+              <div className="pt-1 space-y-1.5">
+                <label
+                  htmlFor="yt-connection-code"
+                  className="block text-[10px] text-slate-400"
+                >
+                  Switched apps manually? Paste Connection Code:
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    id="yt-connection-code"
+                    type="text"
+                    value={connectionCodeInput}
+                    onChange={(e) => {
+                      setConnectionCodeInput(e.target.value);
+                      if (connectError) setConnectError(null);
+                    }}
+                    placeholder="Paste Connection Code..."
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md bg-[#07090F] border border-white/15 text-[11px] font-mono text-white placeholder:text-slate-600 focus:outline-none focus:border-[#00F0FF]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleApplyConnectionCode}
+                    className="px-2.5 py-1.5 rounded-md bg-[#00F0FF]/15 hover:bg-[#00F0FF]/25 border border-[#00F0FF]/35 text-[11px] font-semibold text-[#00F0FF] shrink-0 cursor-pointer"
+                  >
+                    Apply
+                  </button>
+                </div>
               </div>
             )}
 

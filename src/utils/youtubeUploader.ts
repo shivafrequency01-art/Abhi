@@ -190,6 +190,69 @@ export async function ensureValidYouTubeAccessToken(): Promise<{
   return null;
 }
 
+export function parseAndApplyConnectionCode(rawCode: string): {
+  accessToken: string;
+  channelTitle: string;
+} {
+  const trimmed = rawCode.trim();
+  if (!trimmed) {
+    throw new Error('Please paste the Connection Code from the YouTube browser tab.');
+  }
+
+  let decodedJson = '';
+  try {
+    const standardBase64 = trimmed.replace(/-/g, '+').replace(/_/g, '/');
+    const padLen = (4 - (standardBase64.length % 4)) % 4;
+    const padded = standardBase64 + '='.repeat(padLen);
+    const binaryStr = atob(padded);
+    const bytes = new Uint8Array(binaryStr.length);
+    for (let i = 0; i < binaryStr.length; i++) {
+      bytes[i] = binaryStr.charCodeAt(i);
+    }
+    decodedJson = new TextDecoder('utf-8').decode(bytes);
+  } catch {
+    throw new Error('Invalid Connection Code format. Copy the full code and try again.');
+  }
+
+  let parsed: {
+    refresh_token?: unknown;
+    access_token?: unknown;
+    expires_at?: unknown;
+    channelTitle?: unknown;
+  };
+  try {
+    parsed = JSON.parse(decodedJson);
+  } catch {
+    throw new Error('Connection Code could not be read. Copy the full code and try again.');
+  }
+
+  const accessToken =
+    typeof parsed?.access_token === 'string' ? parsed.access_token.trim() : '';
+  const refreshToken =
+    typeof parsed?.refresh_token === 'string' ? parsed.refresh_token.trim() : '';
+  const channelTitle =
+    typeof parsed?.channelTitle === 'string' && parsed.channelTitle.trim()
+      ? parsed.channelTitle.trim()
+      : 'YouTube Channel';
+  const expiresAt =
+    typeof parsed?.expires_at === 'number' && Number.isFinite(parsed.expires_at)
+      ? parsed.expires_at
+      : Date.now() + 3600 * 1000;
+
+  if (!accessToken) {
+    throw new Error('Connection Code is missing an access token.');
+  }
+
+  saveYouTubeCredentials({
+    refreshToken,
+    accessToken,
+    expiresAt,
+    channelTitle,
+  });
+
+  return { accessToken, channelTitle };
+}
+
 export async function uploadVideoToYouTube(options: {
   accessToken: string;
   videoBlob: Blob;
