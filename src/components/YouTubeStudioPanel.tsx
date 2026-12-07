@@ -17,9 +17,12 @@ import {
 import { AiSetupResponse } from '../types/studio';
 import { MOOD_PRESETS } from '../presets/moodPresets';
 import {
+  buildMasterDescription,
   cleanSongFilename,
   generateProYouTubeSeo,
   resolveClientGeminiKey,
+  SHIVA_MASTER_TAGS,
+  syncDescriptionTitleLine,
 } from '../utils/songThemeGenerator';
 import {
   isGoogleIdentityReady,
@@ -106,13 +109,14 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
     const [inIframe] = useState(() => isInsideIframe());
 
     const [ytTitle, setYtTitle] = useState(defaultTitle);
+    const ytTitleRef = useRef(ytTitle);
+    ytTitleRef.current = ytTitle;
     const prevDefaultTitleRef = useRef(defaultTitle);
-    const [ytDescription, setYtDescription] = useState(
-      'Feel the sacred vibration of SHIVA FREQUENCY.\n\nTimestamps:\n00:00 Intro · Mantra Awakening\n00:30 Bass Drop · Tandav Resonance\n\n#ShivaFrequency #HarHarMahadev #Mahakal'
+    const prevAudioFileRef = useRef<string | null>(audioFileName);
+    const [ytDescription, setYtDescription] = useState(() =>
+      buildMasterDescription(defaultTitle)
     );
-    const [ytTagsText, setYtTagsText] = useState(
-      'Shiva Frequency, Mahakal Tandav, Shiv Bass Boosted, Devotional Music, Om Namah Shivaya'
-    );
+    const [ytTagsText, setYtTagsText] = useState(() => SHIVA_MASTER_TAGS.join(', '));
     const [privacyStatus, setPrivacyStatus] = useState<YouTubePrivacyStatus>('private');
     const [categoryId, setCategoryId] = useState('10');
 
@@ -146,11 +150,20 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
     }, [accessToken, renderedVideo]);
 
     useEffect(() => {
-      setYtTitle((prev) =>
-        prev === prevDefaultTitleRef.current || !prev.trim() ? defaultTitle : prev
-      );
+      if (audioFileName && audioFileName !== prevAudioFileRef.current) {
+        const cleaned = cleanSongFilename(audioFileName) || defaultTitle;
+        setYtTitle(cleaned);
+        setYtDescription((prev) => syncDescriptionTitleLine(prev, cleaned));
+      } else if (
+        ytTitleRef.current === prevDefaultTitleRef.current ||
+        !ytTitleRef.current.trim()
+      ) {
+        setYtTitle(defaultTitle);
+        setYtDescription((prev) => syncDescriptionTitleLine(prev, defaultTitle));
+      }
+      prevAudioFileRef.current = audioFileName;
       prevDefaultTitleRef.current = defaultTitle;
-    }, [defaultTitle]);
+    }, [audioFileName, defaultTitle]);
 
     useEffect(() => {
       setSeoUpdated(false);
@@ -209,17 +222,12 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
 
         onApplyAiSetup(setup);
 
-        const hashtagsLine = setup.hashtags?.length ? `\n\n${setup.hashtags.join(' ')}` : '';
-        const desc = setup.youtubeDescription.includes('#')
-          ? setup.youtubeDescription
-          : `${setup.youtubeDescription}${hashtagsLine}`;
-
         setYtTitle(setup.youtubeTitle);
-        setYtDescription(desc);
+        setYtDescription(setup.youtubeDescription);
         const tags =
           setup.youtubeTags && setup.youtubeTags.length > 0
             ? setup.youtubeTags
-            : setup.hashtags.map((h) => h.replace(/^#/, ''));
+            : SHIVA_MASTER_TAGS;
         setYtTagsText(tags.join(', '));
 
         const presetName = MOOD_PRESETS[setup.presetId]?.name ?? setup.presetId;
@@ -682,7 +690,11 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                 type="text"
                 maxLength={100}
                 value={ytTitle}
-                onChange={(e) => setYtTitle(e.target.value)}
+                onChange={(e) => {
+                  const nextTitle = e.target.value;
+                  setYtTitle(nextTitle);
+                  setYtDescription((prev) => syncDescriptionTitleLine(prev, nextTitle));
+                }}
                 className="w-full px-3 py-2 rounded-lg bg-[#07090F] border border-white/15 text-xs text-white focus:outline-none focus:border-[#00F0FF]"
               />
             </div>
@@ -693,7 +705,7 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
               </label>
               <textarea
                 id="yt-desc-input"
-                rows={4}
+                rows={6}
                 value={ytDescription}
                 onChange={(e) => setYtDescription(e.target.value)}
                 className="w-full px-3 py-2 rounded-lg bg-[#07090F] border border-white/15 text-xs text-white focus:outline-none focus:border-[#00F0FF] studio-scroll resize-y"
@@ -707,10 +719,10 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                 </label>
                 <span
                   className={`font-mono text-[10px] tabular-nums ${
-                    ytTagsText.length > 480 ? 'text-red-400' : 'text-slate-500'
+                    ytTagsText.length >= 490 ? 'text-red-400' : 'text-slate-500'
                   }`}
                 >
-                  {ytTagsText.length}/480
+                  {ytTagsText.length}/490
                 </span>
               </div>
               <input

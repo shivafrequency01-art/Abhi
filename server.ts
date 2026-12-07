@@ -57,17 +57,12 @@ Choose the best audio visualizer style from these exact values:
 - "mirror"
 - "both"
 
-Generate viral-ready YouTube Music SEO metadata:
+Generate song-specific YouTube SEO fields:
 - trackTitle: Crisp uppercase Track Title for the video canvas overlay (2-5 impactful words).
-- youtubeTitle: 60-95 characters total. High-CTR YouTube Music title with power words + 1-2 relevant emojis + ending with "| Shiva Frequency" (e.g. "🔥 GOONJA BRAHMNAAD | Heavy Bass Mahakal Tandav Trance | Shiva Frequency").
-- youtubeDescription: Full structured description containing:
-  1) 2-line emotional/energetic Hinglish + English hook
-  2) Track vibe & headphones recommendation
-  3) Clean timestamps (00:00 Intro, 00:30 Bass Drop, 01:30 Climax)
-  4) Subscribe & Bell CTA for SHIVA FREQUENCY
-  5) 6-8 targeted hashtags at the bottom (#ShivaFrequency #Mahakal #HarHarMahadev ...)
-- hashtags: 6-8 targeted hashtags starting with #.
-- youtubeTags: 15-20 high-search Hindi/Hinglish and English keywords (plain phrases without #), keeping total comma-separated length strictly under 480 characters.`,
+- youtubeTitle: 60-95 characters total. High-CTR YouTube Music title with power words + 1-2 relevant emojis + ending strictly with "| SHIVA FREQUENCY" (e.g. "🔥 GOONJA BRAHMNAAD | Heavy Bass Mahakal Tandav Trance | SHIVA FREQUENCY").
+- songHook: Exactly 2 energetic/emotional lines (Hinglish + English mix) tailored specifically to "${theme}" (no timestamps or hashtags).
+- trackTimestamps: Clean 3-4 track timestamp lines tailored to "${theme}" starting with 00:00.
+- youtubeTags: Exactly 2-3 concise song-specific search keywords tailored to "${theme}" (plain phrases without #).`,
         config: {
           responseMimeType: 'application/json',
           responseSchema: {
@@ -89,23 +84,21 @@ Generate viral-ready YouTube Music SEO metadata:
               youtubeTitle: {
                 type: Type.STRING,
                 description:
-                  '60-95 char high-CTR YouTube Music title with 1-2 emojis ending with "| Shiva Frequency".',
+                  '60-95 char high-CTR YouTube Music title with 1-2 emojis ending with "| SHIVA FREQUENCY".',
               },
-              youtubeDescription: {
+              songHook: {
                 type: Type.STRING,
                 description:
-                  'Structured Hinglish/English description with hook, headphones rec, timestamps, SHIVA FREQUENCY CTA, and 6-8 hashtags.',
+                  '2-line Hinglish + English song-specific emotional/energetic hook.',
               },
-              hashtags: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: 'List of 6-8 YouTube hashtags starting with #.',
+              trackTimestamps: {
+                type: Type.STRING,
+                description: '3-4 clean track timestamp lines starting with 00:00.',
               },
               youtubeTags: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
-                description:
-                  'Array of 15-20 Hindi/Hinglish and English search tags under 480 characters total.',
+                description: '2-3 concise song-specific search tags without #.',
               },
             },
             required: [
@@ -113,8 +106,8 @@ Generate viral-ready YouTube Music SEO metadata:
               'trackTitle',
               'visualizerStyle',
               'youtubeTitle',
-              'youtubeDescription',
-              'hashtags',
+              'songHook',
+              'trackTimestamps',
               'youtubeTags',
             ],
           },
@@ -171,16 +164,29 @@ Generate viral-ready YouTube Music SEO metadata:
           ? parsed.visualizerStyle
           : 'both',
         youtubeTitle: String(parsed.youtubeTitle || theme),
-        youtubeDescription: String(parsed.youtubeDescription || ''),
-        hashtags: Array.isArray(parsed.hashtags)
-          ? parsed.hashtags.map((h: unknown) => {
-              const s = String(h).trim();
-              return s.startsWith('#') ? s : `#${s}`;
-            })
-          : ['#ShivaFrequency', '#Mahakal', '#HarHarMahadev'],
+        songHook: String(parsed.songHook || ''),
+        trackTimestamps: String(parsed.trackTimestamps || ''),
+        youtubeDescription: String(parsed.songHook || ''),
+        hashtags: [
+          '#ShivaFrequency',
+          '#HarHarMahadev',
+          '#Mahakal',
+          '#LordShiva',
+          '#Adiyogi',
+          '#ShivTandav',
+          '#Mahadev',
+          '#100SoundsOfMahadev',
+          '#SpiritualTrap',
+          '#432Hz',
+          '#ShivPuran',
+          '#Bholenath',
+          '#DevotionalBass',
+          '#ShivaMusic',
+          '#OmNamahShivaya',
+        ],
         youtubeTags: Array.isArray(parsed.youtubeTags)
           ? parsed.youtubeTags.map((t: unknown) => String(t).replace(/^#/, '').trim()).filter(Boolean)
-          : ['Shiva Frequency', 'Mahakal Tandav', 'Shiv Bass Boosted', 'Devotional Music'],
+          : [],
       });
     } catch (error) {
       const message =

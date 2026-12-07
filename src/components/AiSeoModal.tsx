@@ -243,6 +243,37 @@ export const AiSeoModal: React.FC<AiSeoModalProps> = ({ isOpen, onClose, onApply
                   {result.hashtags.join(' ')}
                 </div>
               </div>
+
+              {/* YouTube Tags */}
+              {result.youtubeTags && result.youtubeTags.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-slate-400">
+                      YouTube Tags ({result.youtubeTags.join(', ').length}/490)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => copyText('tags', result.youtubeTags!.join(', '))}
+                      className="flex items-center gap-1.5 text-xs text-[#00F0FF] hover:text-white transition-colors cursor-pointer"
+                    >
+                      {copiedField === 'tags' ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy Tags</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <div className="p-3 rounded-lg bg-[#07090F] border border-white/10 text-xs text-slate-200 leading-relaxed">
+                    {result.youtubeTags.join(', ')}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

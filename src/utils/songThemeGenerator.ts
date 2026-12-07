@@ -139,6 +139,127 @@ const CURATED_PALETTES: CuratedSongPalette[] = [
   },
 ];
 
+export const SHIVA_MASTER_TAGS: string[] = [
+  'Shiva Frequency',
+  'The 100 Sounds of Mahadev',
+  'Mahakal Song',
+  'Shiv Tandav Bass Boosted',
+  'Har Har Mahadev',
+  'Adiyogi Music',
+  'Shiv Puran Katha',
+  'Spiritual Trap Music',
+  'Mahadev Rap',
+  'Shiva 432Hz Meditation',
+  'Rudra Tandav Trance',
+  'Bholenath Status',
+  'Shivratri Special Song',
+  'Lord Shiva Psytrance',
+  'Mahakal Workout Music',
+  'Shiva Stotram Remix',
+  'Cosmic Shiva Vibration',
+  'Devotional Bass Music',
+  'Shiv Shankar Song',
+  'Mahadev Tandav Beat',
+  'Om Namah Shivaya Trance',
+  'Shiv Bhakti Music',
+];
+
+export const SHIVA_MASTER_HASHTAGS: string[] = [
+  '#ShivaFrequency',
+  '#HarHarMahadev',
+  '#Mahakal',
+  '#LordShiva',
+  '#Adiyogi',
+  '#ShivTandav',
+  '#Mahadev',
+  '#100SoundsOfMahadev',
+  '#SpiritualTrap',
+  '#432Hz',
+  '#ShivPuran',
+  '#Bholenath',
+  '#DevotionalBass',
+  '#ShivaMusic',
+  '#OmNamahShivaya',
+];
+
+export const SHIVA_MASTER_HASHTAGS_LINE = SHIVA_MASTER_HASHTAGS.join(' ');
+
+export const SHIVA_MASTER_DESCRIPTION_BODY = `Welcome to SHIVA FREQUENCY — Ancient Divine Energy × Modern Sound × Cosmic Vibration. 🔱🌌
+
+We are a modern spiritual music label bringing the authentic stories, cosmic power, and timeless wisdom of Lord Shiva from the Shiv Puran and Vedas into the modern era. Here, ancient devotion meets world-class sound design—fusing Cinematic Orchestral, Spiritual Trap, Deep Bass Rap, Psy-Trance, Rock, and 432Hz Meditation frequencies.
+
+⏱️ Chapters:
+00:00 Sacred Invocation
+00:30 Cosmic Bass Drop & Tandav Resonance
+02:00 Divine Climax & Meditation Fade
+
+🔥 Flagship Project: THE 100 SOUNDS OF MAHADEV
+• Adiyogi & Cosmic Origin
+• Authentic Shiv Puran Gathayein
+• Dwadash Jyotirlinga & Rudra Avatars
+• Maha-Stotram & Mantra Fusions
+• Yogic Vigyan, Kundalini & Moksha
+
+🎧 Perfect for workout motivation, deep focus, meditation, or pure devotional energy. Plug in your headphones and feel the vibration.
+
+🔔 Subscribe to SHIVA FREQUENCY and turn on notifications to experience every chapter of Mahadev's cosmic frequency.
+
+Har Har Mahadev 🔱`;
+
+const TITLE_LINE_SUFFIX = '— Official Audio & Visualizer | SHIVA FREQUENCY';
+
+export function formatDescriptionTitleLine(title: string): string {
+  const cleaned = (title || 'SHIVA FREQUENCY')
+    .replace(/\s*\|\s*shiva\s+frequency\s*$/i, '')
+    .replace(/^🔱\s*/, '')
+    .replace(/\s*—\s*Official Audio & Visualizer.*$/i, '')
+    .trim();
+  const displayTitle = cleaned || 'SHIVA FREQUENCY';
+  return `🔱 ${displayTitle} ${TITLE_LINE_SUFFIX}`;
+}
+
+export function buildMasterDescription(
+  title: string,
+  customHook?: string,
+  customTimestamps?: string
+): string {
+  const sections: string[] = [formatDescriptionTitleLine(title)];
+
+  const cleanHook = customHook?.trim();
+  if (cleanHook) {
+    sections.push(cleanHook);
+  }
+
+  const cleanTimestamps = customTimestamps?.trim();
+  if (cleanTimestamps) {
+    const formattedTs = /^⏱️|timestamps:/i.test(cleanTimestamps)
+      ? cleanTimestamps
+      : `⏱️ Track Timestamps:\n${cleanTimestamps}`;
+    sections.push(formattedTs);
+  }
+
+  sections.push(SHIVA_MASTER_DESCRIPTION_BODY);
+  sections.push(SHIVA_MASTER_HASHTAGS_LINE);
+
+  return sections.join('\n\n');
+}
+
+export function syncDescriptionTitleLine(description: string, newTitle: string): string {
+  const nextFirstLine = formatDescriptionTitleLine(newTitle);
+  if (!description || !description.trim()) {
+    return buildMasterDescription(newTitle);
+  }
+  const lines = description.split('\n');
+  if (
+    lines[0].trim().startsWith('🔱') ||
+    lines[0].includes('Official Audio & Visualizer')
+  ) {
+    lines[0] = nextFirstLine;
+    return lines.join('\n');
+  }
+  return `${nextFirstLine}\n\n${description}`;
+}
+
 function hashString(input: string): number {
   let h = 2166136261;
   for (let i = 0; i < input.length; i++) {
@@ -261,78 +382,71 @@ export function resolveClientGeminiKey(userSavedKey?: string): string {
   return '';
 }
 
-const DEFAULT_FALLBACK_TAGS = [
-  'Shiva Frequency',
-  'Mahakal Tandav Bass',
-  'Shiv Tandav Song',
-  'Har Har Mahadev',
-  'Bholenath DJ Remix',
-  'Om Namah Shivaya',
-  'Shiv Bhajan Bass',
-  'Mahadev Trance',
-  'Devotional EDM',
-  'Shivratri Special Song',
-  'Rudra Tandav',
-  'Agni Tandav Beat',
-  'Shiva Meditation Music',
-  'Mahakal Status Song',
-  'Indian Psytrance',
-  'Lord Shiva Music',
-];
+function mergeMasterAndSongTags(rawSongTags: string[], maxChars = 489): string[] {
+  const masterSet = new Set(SHIVA_MASTER_TAGS.map((t) => t.toLowerCase()));
+  const extraPool: string[] = [];
+  const seenExtra = new Set<string>();
 
-function fitTagsUnderLimit(rawTags: string[], maxChars = 475, maxCount = 20): string[] {
-  const seen = new Set<string>();
-  const result: string[] = [];
-  let runningLength = 0;
-
-  const tryPush = (candidate: string) => {
-    if (result.length >= maxCount) return;
-    const cleaned = candidate.replace(/^#+/, '').replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!cleaned) return;
+  for (const raw of rawSongTags) {
+    const cleaned = raw.replace(/^#+/, '').replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!cleaned) continue;
     const key = cleaned.toLowerCase();
-    if (seen.has(key)) return;
-
-    const addedLen = result.length === 0 ? cleaned.length : cleaned.length + 2; // ", "
-    if (runningLength + addedLen > maxChars) return;
-
-    seen.add(key);
-    result.push(cleaned);
-    runningLength += addedLen;
-  };
-
-  for (const tag of rawTags) {
-    tryPush(tag);
+    if (masterSet.has(key) || seenExtra.has(key)) continue;
+    seenExtra.add(key);
+    extraPool.push(cleaned);
   }
-  if (result.length < 15) {
-    for (const fallback of DEFAULT_FALLBACK_TAGS) {
-      tryPush(fallback);
-      if (result.length >= 16) break;
+
+  // Pick up to 3 song-specific tags (prefer concise ones first if many)
+  const songSpecific = extraPool.slice(0, 3);
+
+  // Start with full Master Tags, then trim tail only if needed to fit 2-3 song-specific tags strictly under 490 chars
+  const masterWorking = [...SHIVA_MASTER_TAGS];
+  const calcLen = (arr: string[]) => arr.join(', ').length;
+
+  const fittedExtras: string[] = [];
+  for (const extra of songSpecific) {
+    while (
+      masterWorking.length > 10 &&
+      calcLen([...masterWorking, ...fittedExtras, extra]) > maxChars
+    ) {
+      masterWorking.pop();
+    }
+    if (calcLen([...masterWorking, ...fittedExtras, extra]) <= maxChars) {
+      fittedExtras.push(extra);
     }
   }
 
-  return result;
+  const combined = [...masterWorking, ...fittedExtras];
+  while (combined.length > 1 && calcLen(combined) > maxChars) {
+    combined.pop();
+  }
+  return combined;
 }
 
 function normalizeYouTubeTitle(rawTitle: string, topic: string): string {
-  let title = (rawTitle || `🔥 ${topic.toUpperCase()} | Heavy Bass Mahakal Trance | Shiva Frequency`)
+  const requiredSuffix = ' | SHIVA FREQUENCY';
+  let title = (
+    rawTitle || `🔥 ${topic.toUpperCase()} | Heavy Bass Mahakal Trance${requiredSuffix}`
+  )
     .replace(/\s+/g, ' ')
     .trim();
 
-  if (!/shiva frequency/i.test(title)) {
-    const suffix = ' | Shiva Frequency';
-    if (title.length + suffix.length <= 95) {
-      title = `${title}${suffix}`;
+  // Normalize any trailing "| Shiva Frequency" casing to "| SHIVA FREQUENCY"
+  if (/\|\s*shiva\s+frequency\s*$/i.test(title)) {
+    title = title.replace(/\|\s*shiva\s+frequency\s*$/i, requiredSuffix);
+  } else {
+    if (title.length + requiredSuffix.length <= 95) {
+      title = `${title}${requiredSuffix}`;
     } else {
-      title = `${title.slice(0, 95 - suffix.length).trim()}${suffix}`;
+      title = `${title.slice(0, 95 - requiredSuffix.length).trim()}${requiredSuffix}`;
     }
   }
 
   if (title.length > 95) {
-    const idx = title.toLowerCase().lastIndexOf('| shiva frequency');
-    if (idx > 20) {
-      const suffix = ' | Shiva Frequency';
+    const idx = title.lastIndexOf(requiredSuffix);
+    if (idx > 15) {
       const head = title.slice(0, idx).trim();
-      title = `${head.slice(0, 95 - suffix.length).trim()}${suffix}`;
+      title = `${head.slice(0, 95 - requiredSuffix.length).trim()}${requiredSuffix}`;
     } else {
       title = title.slice(0, 95).trim();
     }
@@ -369,43 +483,21 @@ function normalizeProSeoResponse(
 
   const youtubeTitle = normalizeYouTubeTitle(String(parsed.youtubeTitle || ''), fallbackTopic);
 
-  const rawHashtags = Array.isArray(parsed.hashtags)
-    ? parsed.hashtags
-        .map((h) => {
-          const s = String(h).trim().replace(/\s+/g, '');
-          if (!s) return '';
-          return s.startsWith('#') ? s : `#${s}`;
-        })
-        .filter(Boolean)
+  const songHook =
+    String(parsed.songHook || '').trim() ||
+    `Har dhadkan mein Mahadev ki dhwani, jab ${fallbackTopic} ki resonance rooh tak utarti hai.\nExperience the divine fusion of ancient devotion and heavy cosmic bass on SHIVA FREQUENCY.`;
+
+  const trackTimestamps =
+    String(parsed.trackTimestamps || '').trim() ||
+    `⏱️ Track Timestamps:\n00:00 Intro — Sacred Invocation (${fallbackTopic})\n00:30 Heavy Drop — Cosmic Resonance\n01:45 Climax — Mahadev Frequency`;
+
+  const youtubeDescription = buildMasterDescription(youtubeTitle, songHook, trackTimestamps);
+
+  const rawSongTags = Array.isArray(parsed.youtubeTags)
+    ? parsed.youtubeTags.map((t) => String(t))
     : [];
 
-  const defaultHashtags = [
-    '#ShivaFrequency',
-    '#Mahakal',
-    '#HarHarMahadev',
-    '#ShivTandav',
-    '#Bholenath',
-    '#OmNamahShivaya',
-    '#Mahadev',
-  ];
-
-  const hashtags = Array.from(
-    new Set(rawHashtags.length >= 6 ? rawHashtags : [...rawHashtags, ...defaultHashtags])
-  ).slice(0, 8);
-
-  let youtubeDescription = String(parsed.youtubeDescription || '').trim();
-  if (!youtubeDescription) {
-    youtubeDescription = `Mahakal ki aisi dhwani jo har dhadkan mein Shiva ki shakti jaga de. Feel the cosmic vibration of ${fallbackTopic} on SHIVA FREQUENCY.\n\n🎧 Best experienced with headphones or deep bass speakers for full 3D resonance.\n\n⏱️ Timestamps:\n00:00 Intro — Sacred Mantra Awakening\n00:30 Bass Drop — Tandav Frequency\n01:30 Cosmic Resonance — Climax\n\n🔔 Subscribe to SHIVA FREQUENCY and hit the bell icon for daily devotional bass & cosmic trance drops!`;
-  }
-  if (!/#\w+/.test(youtubeDescription)) {
-    youtubeDescription = `${youtubeDescription}\n\n${hashtags.join(' ')}`;
-  }
-
-  const rawTags = Array.isArray(parsed.youtubeTags)
-    ? parsed.youtubeTags.map((t) => String(t))
-    : hashtags.map((h) => h.replace(/^#/, ''));
-
-  const youtubeTags = fitTagsUnderLimit(rawTags, 475, 20);
+  const youtubeTags = mergeMasterAndSongTags(rawSongTags, 489);
 
   return {
     presetId,
@@ -413,7 +505,7 @@ function normalizeProSeoResponse(
     visualizerStyle,
     youtubeTitle,
     youtubeDescription,
-    hashtags,
+    hashtags: SHIVA_MASTER_HASHTAGS,
     youtubeTags,
   };
 }
@@ -431,17 +523,12 @@ export function buildProSeoUserPrompt(topic: string): string {
 
 2. Choose the best audio visualizer style from: "circular", "bars", "mirror", "both".
 
-3. Generate viral-ready YouTube Music SEO metadata:
+3. Generate song-specific YouTube SEO fields:
 - trackTitle: Short, impactful uppercase title for the video canvas overlay (2–5 words).
-- youtubeTitle: 60–95 characters total. High-CTR YouTube Music title with power words + 1–2 relevant emojis + ending with "| Shiva Frequency" (e.g. "🔥 GOONJA BRAHMNAAD | Heavy Bass Mahakal Tandav Trance | Shiva Frequency").
-- youtubeDescription: Full structured, engaging description containing:
-  * 2-line emotional/energetic Hinglish + English hook
-  * Track vibe & headphones recommendation (e.g. "🎧 Best experienced with headphones...")
-  * Clean timestamps (00:00 Intro, 00:30 Bass Drop, 01:30 Climax)
-  * Subscribe & Bell CTA for SHIVA FREQUENCY
-  * 6–8 targeted hashtags at the bottom (#ShivaFrequency #Mahakal #HarHarMahadev ...)
-- hashtags: 6–8 targeted hashtags starting with #.
-- youtubeTags: 15–20 high-search keywords mixing Hindi/Hinglish and English (plain phrases without #), keeping the comma-separated total strictly under 480 characters.`;
+- youtubeTitle: 60–95 characters total. High-CTR YouTube Music title with power words + 1–2 relevant emojis + ending strictly with "| SHIVA FREQUENCY" (e.g. "🔥 GOONJA BRAHMNAAD | Heavy Bass Mahakal Tandav Trance | SHIVA FREQUENCY").
+- songHook: Exactly 2 energetic/emotional lines (Hinglish + English mix) tailored specifically to "${topic}" (no timestamps or hashtags here).
+- trackTimestamps: Clean 3–4 track timestamp lines tailored to "${topic}" (e.g. "00:00 Intro — ...\\n00:30 Bass Drop — ...\\n01:30 Cosmic Climax — ...").
+- youtubeTags: Exactly 2–3 concise song-specific search keywords tailored to "${topic}" (plain phrases without #, distinct from generic Shiva tags).`;
 }
 
 const PRIMARY_GEMINI_MODEL = 'gemini-3.7-flash';
@@ -503,23 +590,23 @@ export async function generateProYouTubeSeo(options: {
               youtubeTitle: {
                 type: Type.STRING,
                 description:
-                  '60-95 char high-CTR YouTube Music title with 1-2 emojis ending with "| Shiva Frequency".',
+                  '60-95 char high-CTR YouTube Music title with 1-2 emojis ending with "| SHIVA FREQUENCY".',
               },
-              youtubeDescription: {
+              songHook: {
                 type: Type.STRING,
                 description:
-                  'Structured description with 2-line Hinglish+English hook, headphones recommendation, timestamps, SHIVA FREQUENCY Subscribe CTA, and 6-8 hashtags at the bottom.',
+                  '2-line emotional/energetic Hinglish + English song-specific hook.',
               },
-              hashtags: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: '6-8 targeted hashtags starting with #.',
+              trackTimestamps: {
+                type: Type.STRING,
+                description:
+                  '3-4 clean track timestamp lines starting with 00:00.',
               },
               youtubeTags: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
                 description:
-                  '15-20 Hindi/Hinglish and English high-search keywords under 480 characters total.',
+                  '2-3 concise song-specific search tags (plain phrases without #).',
               },
             },
             required: [
@@ -527,8 +614,8 @@ export async function generateProYouTubeSeo(options: {
               'trackTitle',
               'visualizerStyle',
               'youtubeTitle',
-              'youtubeDescription',
-              'hashtags',
+              'songHook',
+              'trackTimestamps',
               'youtubeTags',
             ],
           },
