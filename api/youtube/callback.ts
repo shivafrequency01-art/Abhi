@@ -2,12 +2,13 @@ import {
   ApiRequestLike,
   ApiResponseLike,
   escapeHtml,
-  getCallbackUrl,
   getQueryString,
   getSessionStore,
   isValidDeviceId,
   pruneExpiredSessions,
 } from './_sessionStore.js';
+
+const REDIRECT_URI = 'https://abhi-beta-seven.vercel.app/api/youtube/callback';
 
 function renderResultHtml(options: {
   success: boolean;
@@ -100,7 +101,7 @@ export async function handleYoutubeCallback(
   }
 
   try {
-    const redirectUri = getCallbackUrl(req);
+    const redirectUri = REDIRECT_URI;
     const tokenParams = new URLSearchParams({
       code,
       client_id: clientId,
