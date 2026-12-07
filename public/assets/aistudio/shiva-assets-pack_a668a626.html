@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SHIVA FREQUENCY — 1,200+ Divine Visual Assets Pack</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #07080f;
+      color: #f3f4f6;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px;
+    }
+    .header {
+      text-align: center;
+      max-width: 720px;
+      margin-bottom: 18px;
+    }
+    .badge {
+      display: inline-block;
+      background: rgba(249, 115, 22, 0.15);
+      border: 1px solid rgba(249, 115, 22, 0.45);
+      color: #fb923c;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 12px;
+      border-radius: 999px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-bottom: 8px;
+    }
+    h1 {
+      font-size: 24px;
+      font-weight: 800;
+      background: linear-gradient(90deg, #f97316, #facc15, #38bdf8);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 6px;
+    }
+    p.sub {
+      font-size: 13px;
+      color: #9ca3af;
+      line-height: 1.5;
+    }
+    .preview-card {
+      width: 100%;
+      max-width: 720px;
+      background: #0f1221;
+      border: 1px solid #1f2544;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+    }
+    canvas {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      display: block;
+      background: #05060c;
+    }
+    .controls {
+      padding: 16px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      border-top: 1px solid #1f2544;
+    }
+    label {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 12px;
+      color: #9ca3af;
+      font-weight: 600;
+    }
+    select, button {
+      background: #171b31;
+      color: #f9fafb;
+      border: 1px solid #2b335c;
+      border-radius: 10px;
+      padding: 9px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.primary {
+      background: linear-gradient(135deg, #ea580c, #d97706);
+      border: none;
+      color: #fff;
+    }
+    .stats {
+      margin-top: 14px;
+      font-size: 12px;
+      color: #6b7280;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="badge">SHIVA FREQUENCY • ASSET ENGINE v1.0</div>
+    <h1>🔱 1,200+ Divine Visual Assets Pack</h1>
+    <p class="sub">
+      20 Sacred Shiva Emblems × 15 Cosmic &amp; Temple Backgrounds × 4 Beat-Reactive Particle Engines = <strong>1,200 Dynamic Combinations</strong>. Upload this single HTML file into your SHIVA FREQUENCY Studio app.
+    </p>
+  </div>
+
+  <div class="preview-card">
+    <canvas id="stage" width="1280" height="720"></canvas>
+    <div class="controls">
+      <label>
+        Sacred Emblem (20)
+        <select id="emblemSelect"></select>
+      </label>
+      <label>
+        Cosmic Background (15)
+        <select id="bgSelect"></select>
+      </label>
+      <label>
+        Beat Particle Engine (4)
+        <select id="particleSelect"></select>
+      </label>
+      <label>
+        Quick Shuffle
+        <button class="primary" id="randomBtn" type="button">⚡ Random Divine Combo</button>
+      </label>
+    </div>
+  </div>
+
+  <div class="stats">
+    Ready for automated song-to-visual matching &amp; 60fps background YouTube video rendering.
+  </div>
+
+  <script id="shiva-asset-pack-engine">
+    (function (global) {
+      "use strict";
+
+      const BACKGROUNDS = [
+        { id: "mahakal-firestorm", name: "01. Mahakal Raudra Firestorm", mood: "Heavy Bass Trap", c1: "#1a0404", c2: "#5c1108", c3: "#ff5500", glow: "#ff8800" },
+        { id: "kailash-aurora", name: "02. Kailash Himalayan Aurora", mood: "432Hz Deep Meditation", c1: "#030b1a", c2: "#0b2948", c3: "#14b8a6", glow: "#5eead4" },
+        { id: "cosmic-nebula", name: "03. Cosmic Shiva Nebula", mood: "Cosmic Psy-Trance", c1: "#090418", c2: "#260d4d", c3: "#9333ea", glow: "#e879f9" },
+        { id: "rudra-thunderstorm", name: "04. Rudra Vajra Thunderstorm", mood: "Aggressive Hip-Hop & Rap", c1: "#050914", c2: "#101f3d", c3: "#0284c7", glow: "#38bdf8" },
+        { id: "nataraja-cosmos", name: "05. Nataraja Tandav Cosmos", mood: "Cinematic Tandav Orchestral", c1: "#140702", c2: "#3b1706", c3: "#d97706", glow: "#fbbf24" },
+        { id: "kashi-ghat-twilight", name: "06. Kashi Ganga Aarti Twilight", mood: "432Hz Deep Meditation", c1: "#12091c", c2: "#3b1838", c3: "#f59e0b", glow: "#fde68a" },
+        { id: "jyotirlinga-sanctum", name: "07. Jyotirlinga Golden Sanctum", mood: "Cinematic Tandav Orchestral", c1: "#120c03", c2: "#382407", c3: "#eab308", glow: "#fef08a" },
+        { id: "astral-milky-way", name: "08. Astral Milky Way Void", mood: "Cosmic Psy-Trance", c1: "#03040a", c2: "#0f172a", c3: "#6366f1", glow: "#a5b4fc" },
+        { id: "solar-eclipse-corona", name: "09. Surya-Shiva Eclipse Corona", mood: "Heavy Bass Trap", c1: "#0a0502", c2: "#291205", c3: "#ea580c", glow: "#fdba74" },
+        { id: "amarnath-ice-cavern", name: "10. Amarnath Sacred Ice Cavern", mood: "432Hz Deep Meditation", c1: "#04101a", c2: "#0c3554", c3: "#38bdf8", glow: "#bae6fd" },
+        { id: "crimson-tandav-sky", name: "11. Crimson Pralaya Sky", mood: "Heavy Bass Trap", c1: "#170308", c2: "#4c0519", c3: "#e11d48", glow: "#fda4af" },
+        { id: "tapovan-emerald-mist", name: "12. Tapovan Emerald Forest Mist", mood: "432Hz Deep Meditation", c1: "#03120b", c2: "#063723", c3: "#10b981", glow: "#6ee7b7" },
+        { id: "ultraviolet-psy-grid", name: "13. Ultraviolet Psy-Trance Vortex", mood: "Cosmic Psy-Trance", c1: "#0d021c", c2: "#310a5d", c3: "#c026d3", glow: "#f0abfc" },
+        { id: "neelakantha-poison-blue", name: "14. Neelakantha Halala Blue", mood: "Aggressive Hip-Hop & Rap", c1: "#020817", c2: "#0f294a", c3: "#2563eb", glow: "#60a5fa" },
+        { id: "moksha-golden-dawn", name: "15. Moksha Eternal Golden Dawn", mood: "Cinematic Tandav Orchestral", c1: "#170d04", c2: "#45230a", c3: "#f97316", glow: "#fed7aa" }
+      ];
+
+      const EMBLEMS = [
+        { id: "mahakal-trishul", name: "01. Mahakal Trishul & Damru", type: "trishul", tags: ["mahakal", "trishul", "rudra", "raudra", "damru"] },
+        { id: "cosmic-om", name: "02. Sacred Pranava Om (ॐ)", type: "om", tags: ["om", "pranava", "mantra", "cosmic"] },
+        { id: "third-eye-tripundra", name: "03. Trinetra & Tripundra Tilak", type: "tripundra", tags: ["trinetra", "third eye", "tripundra", "mahadev"] },
+        { id: "nataraja-prabhamandala", name: "04. Nataraja Fire Mandala", type: "nataraja", tags: ["nataraja", "tandav", "dance", "cosmic"] },
+        { id: "sri-yantra-chakra", name: "05. Sacred Geometry Sri Yantra", type: "yantra", tags: ["yantra", "psy", "trance", "geometry"] },
+        { id: "shivling-jyotirlinga", name: "06. Radiant Jyotirlinga Pillar", type: "shivling", tags: ["shivling", "jyotirlinga", "kashi", "temple"] },
+        { id: "adiyogi-kailash-peak", name: "07. Adiyogi & Mount Kailash", type: "kailash", tags: ["adiyogi", "kailash", "dhyan", "meditation"] },
+        { id: "chandrashekhar-moon", name: "08. Chandrashekhar Crescent Moon", type: "moon", tags: ["chandra", "moon", "somnath", "calm"] },
+        { id: "rudraksha-108-ring", name: "09. 108 Rudraksha Energy Halo", type: "rudraksha", tags: ["rudraksha", "jap", "mala", "bhakti"] },
+        { id: "kalabhairava-vortex", name: "10. Kalabhairava Time Chakra", type: "kalabhairava", tags: ["bhairav", "kalabhairava", "time", "bass"] },
+        { id: "vasuki-kundalini", name: "11. Vasuki Serpent & Kundalini", type: "kundalini", tags: ["vasuki", "kundalini", "nag", "chakra"] },
+        { id: "ardhanarishvara-yin-yang", name: "12. Shiva-Shakti Cosmic Balance", type: "shakti", tags: ["shakti", "parvati", "ardhanarishvara", "balance"] },
+        { id: "mrityunjaya-lotus", name: "13. Mahamrityunjaya Sahasrara Lotus", type: "lotus", tags: ["mrityunjaya", "lotus", "healing", "432hz"] },
+        { id: "damru-sound-wave", name: "14. Cosmic Damru Nada Brahma", type: "damru", tags: ["damru", "nada", "sound", "beat"] },
+        { id: "ganga-avataran", name: "15. Bhagirathi Ganga Crown", type: "ganga", tags: ["ganga", "river", "kashi", "flow"] },
+        { id: "aghori-ash-ring", name: "16. Bhasma Aarti Sacred Ring", type: "bhasma", tags: ["bhasma", "ujjain", "mahakal", "aarti"] },
+        { id: "panchamukhi-star", name: "17. Panchamukhi Five-Faced Star", type: "panchamukhi", tags: ["panchamukhi", "five", "rudra", "star"] },
+        { id: "neelakantha-throat-chakra", name: "18. Vishuddha Neelakantha Core", type: "vishuddha", tags: ["neelakantha", "blue", "throat", "power"] },
+        { id: "tandav-shockwave", name: "19. Rudra Tandav Sonic Ring", type: "shockwave", tags: ["tandav", "rap", "hip-hop", "trap"] },
+        { id: "moksha-bindu-sun", name: "20. Para-Shiva Bindu Singularity", type: "bindu", tags: ["moksha", "bindu", "shiva", "infinity"] }
+      ];
+
+      const PARTICLES = [
+        { id: "agni-embers", name: "01. Rising Rudra Agni Embers" },
+        { id: "cosmic-stardust", name: "02. Swirling Cosmic Stardust" },
+        { id: "vajra-lightning", name: "03. Bass-Triggered Vajra Sparks" },
+        { id: "sacred-diyas-petals", name: "04. Floating Golden Diyas & Petals" }
+      ];
+
+      function drawBackground(ctx, w, h, bg, bass, time) {
+        const pulse = 1 + bass * 0.18;
+        const grad = ctx.createRadialGradient(
+          w * 0.5,
+          h * 0.45,
+          20,
+          w * 0.5,
+          h * 0.5,
+          Math.max(w, h) * 0.75 * pulse
+        );
+        grad.addColorStop(0, bg.c3);
+        grad.addColorStop(0.42, bg.c2);
+        grad.addColorStop(1, bg.c1);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+
+        // Subtle sacred horizon / mountain silhouette for Himalayan or temple feel
+        ctx.save();
+        ctx.fillStyle = "rgba(0, 0, 0, 0.36)";
+        ctx.beginPath();
+        ctx.moveTo(0, h);
+        ctx.lineTo(0, h * 0.82);
+        ctx.lineTo(w * 0.22, h * 0.72);
+        ctx.lineTo(w * 0.38, h * 0.79);
+        ctx.lineTo(w * 0.5, h * 0.62 - bass * 14);
+        ctx.lineTo(w * 0.62, h * 0.79);
+        ctx.lineTo(w * 0.78, h * 0.71);
+        ctx.lineTo(w, h * 0.83);
+        ctx.lineTo(w, h);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Rotating cosmic light rays
+        ctx.save();
+        ctx.translate(w * 0.5, h * 0.46);
+        ctx.rotate(time * 0.08);
+        const rays = 16;
+        for (let i = 0; i < rays; i++) {
+          ctx.rotate((Math.PI * 2) / rays);
+          ctx.fillStyle = `rgba(255, 255, 255, ${0.02 + bass * 0.04})`;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(-18, -h * 0.8);
+          ctx.lineTo(18, -h * 0.8);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      function drawParticles(ctx, w, h, particleId, bg, bass, treble, time) {
+        ctx.save();
+        const count = 65;
+        for (let i = 0; i < count; i++) {
+          const seed = i * 97.13;
+          let x, y, r, alpha;
+          if (particleId === "agni-embers") {
+            x = ((seed * 13.7 + Math.sin(time * 1.4 + i) * 45) % w + w) % w;
+            y = h - (((time * (65 + (i % 5) * 22) + seed * 19) % (h + 60)) - 30);
+            r = 1.8 + (i % 4) * (1 + bass * 1.4);
+            alpha = 0.35 + bass * 0.55;
+            ctx.fillStyle = i % 2 === 0 ? bg.glow : "#fb923c";
+          } else if (particleId === "cosmic-stardust") {
+            const angle = time * (0.25 + (i % 5) * 0.06) + i;
+            const dist = 70 + ((seed * 3.1) % (Math.min(w, h) * 0.46));
+            x = w * 0.5 + Math.cos(angle) * dist * (1 + bass * 0.12);
+            y = h * 0.46 + Math.sin(angle) * dist * 0.72;
+            r = 1.4 + (i % 3) * (1 + treble);
+            alpha = 0.4 + treble * 0.5;
+            ctx.fillStyle = i % 3 === 0 ? "#ffffff" : bg.glow;
+          } else if (particleId === "vajra-lightning") {
+            x = ((seed * 29.3 + time * 120) % w);
+            y = ((seed * 41.7) % h);
+            r = bass > 0.55 ? 3.2 : 1.3;
+            alpha = bass > 0.45 ? 0.85 : 0.25;
+            ctx.fillStyle = "#7dd3fc";
+            if (bass > 0.62 && i % 14 === 0) {
+              ctx.strokeStyle = "rgba(125, 211, 252, 0.55)";
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.moveTo(x, 0);
+              ctx.lineTo(x + 24, h * 0.35);
+              ctx.lineTo(x - 18, h * 0.65);
+              ctx.lineTo(x + 12, h);
+              ctx.stroke();
+            }
+          } else {
+            x = ((seed * 17.9 + Math.sin(time * 0.7 + i) * 30) % w + w) % w;
+            y = h * 0.55 + ((seed * 11.3 + time * 24) % (h * 0.45));
+            r = 2.4 + (i % 3) * (1 + bass);
+            alpha = 0.45 + Math.sin(time * 3 + i) * 0.25;
+            ctx.fillStyle = i % 2 === 0 ? "#fde047" : "#fb7185";
+          }
+          ctx.globalAlpha = Math.max(0.1, Math.min(1, alpha));
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      function drawEmblem(ctx, cx, cy, size, emblem, bg, bass, mid, treble, time) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        const s = size * (1 + bass * 0.14);
+
+        // Outer frequency aura ring
+        ctx.strokeStyle = bg.glow;
+        ctx.shadowColor = bg.glow;
+        ctx.shadowBlur = 24 + bass * 26;
+        ctx.lineWidth = 3 + bass * 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, s * 0.92, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Sacred geometry inner rotating mandala petals
+        ctx.save();
+        ctx.rotate(time * 0.35);
+        const petals = 12;
+        ctx.lineWidth = 1.6;
+        ctx.globalAlpha = 0.55 + mid * 0.35;
+        for (let i = 0; i < petals; i++) {
+          ctx.rotate((Math.PI * 2) / petals);
+          ctx.beginPath();
+          ctx.ellipse(0, -s * 0.68, s * 0.11, s * 0.22, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Central emblem motif based on type
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = "#ffffff";
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 4 + bass * 2;
+
+        if (emblem.type === "trishul" || emblem.type === "damru") {
+          // Central shaft
+          ctx.beginPath();
+          ctx.moveTo(0, -s * 0.62);
+          ctx.lineTo(0, s * 0.62);
+          ctx.stroke();
+          // Outer prongs
+          ctx.beginPath();
+          ctx.moveTo(-s * 0.24, -s * 0.45);
+          ctx.quadraticCurveTo(-s * 0.26, -s * 0.12, 0, -s * 0.12);
+          ctx.quadraticCurveTo(s * 0.26, -s * 0.12, s * 0.24, -s * 0.45);
+          ctx.stroke();
+          // Damru hourglass
+          ctx.beginPath();
+          ctx.moveTo(-s * 0.14, s * 0.08);
+          ctx.lineTo(s * 0.14, s * 0.24);
+          ctx.lineTo(-s * 0.14, s * 0.24);
+          ctx.lineTo(s * 0.14, s * 0.08);
+          ctx.closePath();
+          ctx.fill();
+        } else if (emblem.type === "tripundra" || emblem.type === "bhasma" || emblem.type === "vishuddha") {
+          // Three horizontal sacred tilak bars + glowing third eye
+          for (let row = -1; row <= 1; row++) {
+            ctx.beginPath();
+            ctx.roundRect(-s * 0.36, row * s * 0.16 - 5, s * 0.72, 10, 5);
+            ctx.fill();
+          }
+          ctx.fillStyle = "#ff4500";
+          ctx.beginPath();
+          ctx.ellipse(0, 0, s * 0.07, s * 0.16 * (1 + bass * 0.3), 0, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (emblem.type === "shivling") {
+          // Sacred Jyotirlinga dome + pedestal
+          ctx.beginPath();
+          ctx.roundRect(-s * 0.18, -s * 0.42, s * 0.36, s * 0.68, [s * 0.18, s * 0.18, 6, 6]);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.roundRect(-s * 0.38, s * 0.24, s * 0.76, s * 0.12, 6);
+          ctx.fill();
+        } else if (emblem.type === "yantra" || emblem.type === "panchamukhi" || emblem.type === "kalabhairava") {
+          // Interlocking sacred triangles (Sri Yantra style)
+          for (let t = 0; t < 4; t++) {
+            const r = s * (0.58 - t * 0.09);
+            const dir = t % 2 === 0 ? 1 : -1;
+            ctx.beginPath();
+            ctx.moveTo(0, -r * dir);
+            ctx.lineTo(r * 0.86, r * 0.5 * dir);
+            ctx.lineTo(-r * 0.86, r * 0.5 * dir);
+            ctx.closePath();
+            ctx.stroke();
+          }
+        } else {
+          // Sacred Pranava Om (ॐ) symbol
+          ctx.font = `bold ${Math.round(s * 0.82)}px serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("ॐ", 0, s * 0.04);
+        }
+
+        ctx.restore();
+      }
+
+      function matchAssetForSong(topic, style) {
+        const q = `${topic || ""} ${style || ""}`.toLowerCase();
+        const emblem =
+          EMBLEMS.find((e) => e.tags.some((t) => q.includes(t))) ||
+          (q.includes("trap") || q.includes("bass")
+            ? EMBLEMS[0]
+            : q.includes("meditation") || q.includes("432")
+            ? EMBLEMS[6]
+            : EMBLEMS[1]);
+        const background =
+          BACKGROUNDS.find((b) => q.includes(b.mood.toLowerCase())) ||
+          (q.includes("mahakal") || q.includes("rudra")
+            ? BACKGROUNDS[0]
+            : q.includes("kailash") || q.includes("adiyogi")
+            ? BACKGROUNDS[1]
+            : BACKGROUNDS[2]);
+        const particle =
+          q.includes("trap") || q.includes("mahakal") || q.includes("fire")
+            ? PARTICLES[0]
+            : q.includes("rap") || q.includes("storm")
+            ? PARTICLES[2]
+            : q.includes("kashi") || q.includes("aarti")
+            ? PARTICLES[3]
+            : PARTICLES[1];
+
+        return { emblem, background, particle };
+      }
+
+      function renderCompositeFrame(ctx, width, height, selection, audioData, time) {
+        const bass = (audioData && audioData.bass) || 0;
+        const mid = (audioData && audioData.mid) || 0;
+        const treble = (audioData && audioData.treble) || 0;
+
+        const bg =
+          BACKGROUNDS.find((b) => b.id === (selection && selection.backgroundId)) ||
+          BACKGROUNDS[0];
+        const emblem =
+          EMBLEMS.find((e) => e.id === (selection && selection.emblemId)) ||
+          EMBLEMS[0];
+        const particle =
+          PARTICLES.find((p) => p.id === (selection && selection.particleId)) ||
+          PARTICLES[0];
+
+        drawBackground(ctx, width, height, bg, bass, time);
+        drawParticles(ctx, width, height, particle.id, bg, bass, treble, time);
+        drawEmblem(
+          ctx,
+          width * 0.5,
+          height * 0.45,
+          Math.min(width, height) * 0.28,
+          emblem,
+          bg,
+          bass,
+          mid,
+          treble,
+          time
+        );
+      }
+
+      global.SHIVA_ASSET_PACK = {
+        version: "1.0.0",
+        totalCombinations: EMBLEMS.length * BACKGROUNDS.length * PARTICLES.length,
+        emblems: EMBLEMS,
+        backgrounds: BACKGROUNDS,
+        particles: PARTICLES,
+        matchAssetForSong,
+        renderCompositeFrame
+      };
+
+      // Interactive standalone preview initialization
+      const canvas = document.getElementById("stage");
+      const emblemSelect = document.getElementById("emblemSelect");
+      const bgSelect = document.getElementById("bgSelect");
+      const particleSelect = document.getElementById("particleSelect");
+      const randomBtn = document.getElementById("randomBtn");
+
+      if (canvas && emblemSelect && bgSelect && particleSelect) {
+        EMBLEMS.forEach((e) => {
+          const opt = document.createElement("option");
+          opt.value = e.id;
+          opt.textContent = e.name;
+          emblemSelect.appendChild(opt);
+        });
+        BACKGROUNDS.forEach((b) => {
+          const opt = document.createElement("option");
+          opt.value = b.id;
+          opt.textContent = b.name;
+          bgSelect.appendChild(opt);
+        });
+        PARTICLES.forEach((p) => {
+          const opt = document.createElement("option");
+          opt.value = p.id;
+          opt.textContent = p.name;
+          particleSelect.appendChild(opt);
+        });
+
+        randomBtn.addEventListener("click", () => {
+          emblemSelect.selectedIndex = Math.floor(Math.random() * EMBLEMS.length);
+          bgSelect.selectedIndex = Math.floor(Math.random() * BACKGROUNDS.length);
+          particleSelect.selectedIndex = Math.floor(Math.random() * PARTICLES.length);
+        });
+
+        const ctx = canvas.getContext("2d");
+        function loop(now) {
+          const t = now * 0.001;
+          const simulatedBass = Math.max(0, Math.sin(t * 4.2)) * 0.65;
+          const simulatedMid = (Math.sin(t * 2.5) + 1) * 0.35;
+          const simulatedTreble = (Math.cos(t * 6.1) + 1) * 0.3;
+
+          renderCompositeFrame(
+            ctx,
+            canvas.width,
+            canvas.height,
+            {
+              emblemId: emblemSelect.value,
+              backgroundId: bgSelect.value,
+              particleId: particleSelect.value
+            },
+            { bass: simulatedBass, mid: simulatedMid, treble: simulatedTreble },
+            t
+          );
+          requestAnimationFrame(loop);
+        }
+        requestAnimationFrame(loop);
+      }
+    })(window);
+  </script>
+</body>
+</html>

@@ -10,6 +10,7 @@ import {
   Download,
   RotateCcw,
   Upload,
+  Image as ImageIcon,
   X,
   ChevronDown,
   ChevronRight,
@@ -17,10 +18,13 @@ import {
 import {
   AiSetupResponse,
   AudioStyleAnalysis,
+  DivineSceneId,
+  DivineSceneMode,
   ShivaMusicStyle,
 } from '../types/studio';
 import { MOOD_PRESETS } from '../presets/moodPresets';
 import { SHIVA_MUSIC_STYLES } from '../utils/audioStyleDetector';
+import { DIVINE_SCENES } from '../utils/divineScenes';
 import {
   buildLiveYouTubeTitle,
   buildMasterDescription,
@@ -64,11 +68,19 @@ interface YouTubeStudioPanelProps {
   resetFileInputSignal: number;
   renderedVideo: RenderedVideoAsset | null;
   defaultTitle: string;
+  sceneMode: DivineSceneMode;
+  resolvedSceneId: DivineSceneId;
+  autoEvolveScenes: boolean;
+  customBgCount: number;
   onClose: () => void;
   onRenderVideo: () => void;
   onCancelExport: () => void;
   onDownloadRendered: () => void;
   onAudioUpload: (file: File) => void;
+  onAddCustomBackgrounds: (files: FileList | File[]) => void;
+  onSelectSceneMode: (mode: DivineSceneMode) => void;
+  onToggleAutoEvolveScenes: (enabled: boolean) => void;
+  onMainTopicChange: (topic: string) => void;
   onSelectStyle: (style: ShivaMusicStyle) => void;
   onApplyAiSetup: (setup: AiSetupResponse) => void;
   onNotify: (type: 'error' | 'success', message: string) => void;
@@ -90,16 +102,25 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
     resetFileInputSignal,
     renderedVideo,
     defaultTitle,
+    sceneMode,
+    resolvedSceneId,
+    autoEvolveScenes,
+    customBgCount,
     onClose,
     onRenderVideo,
     onCancelExport,
     onDownloadRendered,
     onAudioUpload,
+    onAddCustomBackgrounds,
+    onSelectSceneMode,
+    onToggleAutoEvolveScenes,
+    onMainTopicChange,
     onSelectStyle,
     onApplyAiSetup,
     onNotify,
   }) => {
     const panelAudioInputRef = useRef<HTMLInputElement | null>(null);
+    const panelBgImagesInputRef = useRef<HTMLInputElement | null>(null);
 
     useEffect(() => {
       if (panelAudioInputRef.current) {
@@ -423,6 +444,7 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
       if (seoError) setSeoError(null);
 
       const nextTopic = nextVal.trim() || cleanedFileTopic || DEFAULT_MAIN_TOPIC;
+      onMainTopicChange(nextTopic);
       const nextLiveTitle = buildLiveYouTubeTitle(nextTopic, detectedStyle);
       setYtTitle(nextLiveTitle);
       setYtDescription((prev) => syncDescriptionTitleLine(prev, nextLiveTitle));
@@ -682,6 +704,82 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                 </div>
               </div>
 
+              {/* Compact Divine Scene Pills + Auto-Evolve + Custom Backgrounds */}
+              <div className="p-2.5 rounded-lg bg-[#07090F] border border-white/10 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-medium text-slate-300">Divine Animation Scene</span>
+                  <label className="inline-flex items-center gap-1.5 text-[10px] text-[#00F0FF] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoEvolveScenes}
+                      onChange={(e) => onToggleAutoEvolveScenes(e.target.checked)}
+                      className="accent-[#00F0FF] w-3.5 h-3.5 cursor-pointer"
+                    />
+                    <span>Auto-Evolve Scenes During Video</span>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onSelectSceneMode('auto')}
+                    className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold transition-colors cursor-pointer ${
+                      sceneMode === 'auto'
+                        ? 'border-[#00F0FF]/60 bg-[#00F0FF]/18 text-[#00F0FF]'
+                        : 'border-white/10 bg-white/[0.03] text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Auto Match
+                  </button>
+                  {DIVINE_SCENES.map((sc) => {
+                    const isSelected =
+                      sceneMode === sc.id ||
+                      (sceneMode === 'auto' && resolvedSceneId === sc.id);
+                    return (
+                      <button
+                        key={sc.id}
+                        type="button"
+                        onClick={() => onSelectSceneMode(sc.id)}
+                        title={sc.name}
+                        className={`px-2 py-0.5 rounded-full border text-[10px] font-medium transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'border-[#FF6B00]/65 bg-[#FF6B00]/20 text-[#FF9B4E]'
+                            : 'border-white/10 bg-white/[0.03] text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {sc.shortName}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <input
+                  ref={panelBgImagesInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files && e.target.files.length > 0) {
+                      onAddCustomBackgrounds(e.target.files);
+                    }
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => panelBgImagesInputRef.current?.click()}
+                  className="w-full px-2.5 py-1.5 rounded-md border border-white/10 bg-white/[0.04] hover:bg-white/[0.09] text-[10px] font-medium text-slate-200 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <ImageIcon className="w-3 h-3 text-[#00F0FF]" />
+                  <span>
+                    {customBgCount > 0
+                      ? `+ Add Custom Background Images (${customBgCount} active)`
+                      : '+ Add Custom Background Images'}
+                  </span>
+                </button>
+              </div>
+
               <button
                 type="submit"
                 disabled={seoLoading}
@@ -781,7 +879,7 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
             <input
               ref={panelAudioInputRef}
               type="file"
-              accept=".mp3,.wav,.ogg,.mp4,audio/*,video/mp4"
+              accept=".mp3,.wav,.ogg,.m4a,.aac,.flac,.mp4,.mov,.webm,.mkv,audio/*,video/*"
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];

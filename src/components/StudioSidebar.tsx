@@ -11,37 +11,53 @@ import {
   Smartphone,
   Shuffle,
   Shield,
-  Film,
+  Package,
+  Dices,
 } from 'lucide-react';
 import { MOOD_PRESET_LIST } from '../presets/moodPresets';
 import {
+  CustomBackgroundAsset,
+  DivineSceneMode,
   AspectRatioMode,
   ExportQualityMode,
   GeometryMotif,
   MoodPresetId,
+  ShivaAssetPackEngine,
+  ShivaAssetSelection,
   StudioSettings,
   VisualizerStyle,
 } from '../types/studio';
+import { DIVINE_SCENES } from '../utils/divineScenes';
 
 interface StudioSidebarProps {
   isOpen: boolean;
   settings: StudioSettings;
   audioFileName: string | null;
-  hasSourceVideo: boolean;
   isDemoMode: boolean;
-  artworkFileName: string | null;
+  customBgAssets: CustomBackgroundAsset[];
   emblemFileName: string | null;
-  autoArtworkLabel: string | null;
   autoEmblemLabel: string | null;
+  assetPack: ShivaAssetPackEngine | null;
+  assetPackName: string | null;
+  assetPackSelection: ShivaAssetSelection | null;
+  assetPackAutoMatch: boolean;
   isExporting: boolean;
   resetFileInputSignal: number;
   onAudioUpload: (file: File) => void;
   onPlayDemoBeat: () => void;
-  onArtworkUpload: (file: File) => void;
-  onClearArtwork: () => void;
+  onAddCustomBackgrounds: (files: FileList | File[]) => void;
+  onRemoveCustomBackground: (id: string) => void;
+  onClearCustomBackgrounds: () => void;
   onEmblemUpload: (file: File) => void;
   onClearEmblem: () => void;
+  onLoadAssetPackHtml: (file: File) => void;
+  onClearAssetPack: () => void;
+  onSelectAssetCombo: (selection: ShivaAssetSelection) => void;
+  onToggleAssetPackAutoMatch: (enabled: boolean) => void;
+  onRandomAssetCombo: () => void;
   onSelectPreset: (presetId: MoodPresetId) => void;
+  onSelectSceneMode: (mode: DivineSceneMode) => void;
+  onToggleAutoEvolveScenes: (enabled: boolean) => void;
   onShuffleSongTheme: () => void;
   onUpdateSettings: (patch: Partial<StudioSettings>) => void;
   onOpenAiModal: () => void;
@@ -67,28 +83,39 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
     isOpen,
     settings,
     audioFileName,
-    hasSourceVideo,
     isDemoMode,
-    artworkFileName,
+    customBgAssets,
     emblemFileName,
-    autoArtworkLabel,
     autoEmblemLabel,
+    assetPack,
+    assetPackName,
+    assetPackSelection,
+    assetPackAutoMatch,
     isExporting,
     resetFileInputSignal,
     onAudioUpload,
     onPlayDemoBeat,
-    onArtworkUpload,
-    onClearArtwork,
+    onAddCustomBackgrounds,
+    onRemoveCustomBackground,
+    onClearCustomBackgrounds,
     onEmblemUpload,
     onClearEmblem,
+    onLoadAssetPackHtml,
+    onClearAssetPack,
+    onSelectAssetCombo,
+    onToggleAssetPackAutoMatch,
+    onRandomAssetCombo,
     onSelectPreset,
+    onSelectSceneMode,
+    onToggleAutoEvolveScenes,
     onShuffleSongTheme,
     onUpdateSettings,
     onOpenAiModal,
   }) => {
     const audioInputRef = useRef<HTMLInputElement | null>(null);
-    const imageInputRef = useRef<HTMLInputElement | null>(null);
+    const bgImagesInputRef = useRef<HTMLInputElement | null>(null);
     const emblemInputRef = useRef<HTMLInputElement | null>(null);
+    const assetPackInputRef = useRef<HTMLInputElement | null>(null);
 
     useEffect(() => {
       if (audioInputRef.current) {
@@ -118,7 +145,7 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
             <input
               ref={audioInputRef}
               type="file"
-              accept=".mp3,.wav,.ogg,.mp4,audio/*,video/mp4"
+              accept=".mp3,.wav,.ogg,.m4a,.aac,.flac,.mp4,.mov,.webm,.mkv,audio/*,video/*"
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
@@ -149,8 +176,8 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
                   </div>
                   <div className="text-[11px] text-slate-400">
                     {audioFileName
-                      ? 'Upload MP4 / Audio · Click to replace'
-                      : 'MP4, MP3, WAV, or OGG'}
+                      ? 'Audio-only extraction · Click to replace'
+                      : 'MP3, WAV, OGG, MP4, MOV, WebM, MKV'}
                   </div>
                 </div>
               </button>
@@ -165,65 +192,78 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
               </button>
             </div>
 
-            {hasSourceVideo && (
-              <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white/[0.03] border border-white/10 cursor-pointer">
-                <span className="flex items-center gap-2 text-xs text-slate-200">
-                  <Film className="w-3.5 h-3.5 text-[#00F0FF]" />
-                  <span>Use MP4 Video as Backdrop</span>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={settings.useSourceVideoBg}
-                  onChange={(e) => onUpdateSettings({ useSourceVideoBg: e.target.checked })}
-                  className="accent-[#00F0FF] w-4 h-4 cursor-pointer"
-                />
-              </label>
-            )}
-
-            {/* Cover Artwork Upload */}
+            {/* Multi-Background Custom Images (Ken Burns Crossfade) */}
             <input
-              ref={imageInputRef}
+              ref={bgImagesInputRef}
               type="file"
               accept="image/jpeg,image/png,image/webp"
+              multiple
               className="hidden"
               onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) onArtworkUpload(file);
+                if (e.target.files && e.target.files.length > 0) {
+                  onAddCustomBackgrounds(e.target.files);
+                }
                 e.target.value = '';
               }}
             />
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => imageInputRef.current?.click()}
-                className="flex-1 min-w-0 px-3.5 py-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/10 text-left flex items-center gap-3 transition-colors cursor-pointer"
-              >
-                <ImageIcon className="w-4 h-4 text-[#00F0FF] shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-medium text-white truncate">
-                    {artworkFileName
-                      ? artworkFileName
-                      : autoArtworkLabel || 'Auto Cover Artwork'}
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    {artworkFileName
-                      ? 'Custom cover · Click to replace'
-                      : 'Auto-generated · Click to override'}
-                  </div>
-                </div>
-              </button>
-
-              {artworkFileName && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={onClearArtwork}
-                  title="Revert to auto-generated cover artwork"
-                  aria-label="Revert to auto-generated cover artwork"
-                  className="p-2.5 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-red-500/15 hover:border-red-500/30 text-slate-400 hover:text-red-300 transition-colors cursor-pointer"
+                  onClick={() => bgImagesInputRef.current?.click()}
+                  className="flex-1 min-w-0 px-3.5 py-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/10 text-left flex items-center gap-3 transition-colors cursor-pointer"
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <ImageIcon className="w-4 h-4 text-[#00F0FF] shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-medium text-white truncate">
+                      + Add Custom Background Images
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {customBgAssets.length > 0
+                        ? `${customBgAssets.length} custom image${customBgAssets.length > 1 ? 's' : ''} · Ken Burns crossfade`
+                        : 'Optional Shiva/God images behind scenes'}
+                    </div>
+                  </div>
                 </button>
+
+                {customBgAssets.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onClearCustomBackgrounds}
+                    title="Clear all custom backgrounds"
+                    aria-label="Clear all custom backgrounds"
+                    className="p-2.5 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-red-500/15 hover:border-red-500/30 text-slate-400 hover:text-red-300 transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              {customBgAssets.length > 0 && (
+                <div className="space-y-1.5 max-h-32 overflow-y-auto studio-scroll pr-1">
+                  {customBgAssets.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center gap-2 px-2 py-1.5 rounded-md bg-[#07090F] border border-white/10"
+                    >
+                      <img
+                        src={item.url}
+                        alt={item.name}
+                        className="w-7 h-5 rounded object-cover shrink-0 border border-white/10"
+                      />
+                      <span className="text-[11px] text-slate-200 truncate flex-1">{item.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveCustomBackground(item.id)}
+                        aria-label={`Remove ${item.name}`}
+                        className="p-1 text-slate-400 hover:text-red-300 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
 
@@ -271,6 +311,174 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
+              )}
+            </div>
+
+            {/* Divine Assets Pack (.html) Loader */}
+            <input
+              ref={assetPackInputRef}
+              type="file"
+              accept=".html,.htm,text/html"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) onLoadAssetPackHtml(file);
+              }}
+            />
+
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (assetPackInputRef.current) {
+                      assetPackInputRef.current.value = '';
+                    }
+                    assetPackInputRef.current?.click();
+                  }}
+                  className={`flex-1 min-w-0 px-3.5 py-2.5 rounded-lg border text-left flex items-center gap-3 transition-colors cursor-pointer ${
+                    assetPack
+                      ? 'bg-emerald-500/10 hover:bg-emerald-500/16 border-emerald-500/35'
+                      : 'bg-white/[0.05] hover:bg-white/[0.09] border-white/10'
+                  }`}
+                >
+                  <Package
+                    className={`w-4 h-4 shrink-0 ${
+                      assetPack ? 'text-emerald-400' : 'text-[#00F0FF]'
+                    }`}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-medium text-white truncate">
+                      {assetPack ? assetPackName || 'shiva-assets-pack.html' : 'Load Divine Assets Pack (.html)'}
+                    </div>
+                    <div className="text-[11px] text-slate-400 truncate">
+                      {assetPack
+                        ? `${assetPack.totalCombinations.toLocaleString()} combos · Saved offline · Click to swap`
+                        : 'Unlock 1,200+ Emblems, Backdrops & FX'}
+                    </div>
+                  </div>
+                </button>
+
+                {assetPack && (
+                  <button
+                    type="button"
+                    onClick={onClearAssetPack}
+                    title="Unload Divine Assets Pack"
+                    aria-label="Unload Divine Assets Pack"
+                    className="p-2.5 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-red-500/15 hover:border-red-500/30 text-slate-400 hover:text-red-300 transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              {assetPack && assetPackSelection && (
+                <div className="p-3 rounded-lg bg-[#07090F] border border-emerald-500/25 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-emerald-300">
+                      Pack v{assetPack.version} Active
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onRandomAssetCombo}
+                      className="px-2 py-1 rounded border border-white/15 bg-white/[0.05] hover:bg-white/[0.1] text-[10px] font-medium text-slate-200 flex items-center gap-1 transition-colors cursor-pointer"
+                    >
+                      <Dices className="w-3 h-3 text-[#00F0FF]" />
+                      <span>Random</span>
+                    </button>
+                  </div>
+
+                  <label className="flex items-center justify-between gap-2 text-[11px] text-slate-300 cursor-pointer">
+                    <span>Auto-Match Song &amp; Topic</span>
+                    <input
+                      type="checkbox"
+                      checked={assetPackAutoMatch}
+                      onChange={(e) => onToggleAssetPackAutoMatch(e.target.checked)}
+                      className="accent-emerald-400 w-3.5 h-3.5 cursor-pointer"
+                    />
+                  </label>
+
+                  <div className="space-y-2">
+                    <div>
+                      <label
+                        htmlFor="asset-pack-emblem-select"
+                        className="block text-[10px] text-slate-400 mb-1"
+                      >
+                        Sacred Emblem ({assetPack.emblems.length})
+                      </label>
+                      <select
+                        id="asset-pack-emblem-select"
+                        value={assetPackSelection.emblemId}
+                        onChange={(e) =>
+                          onSelectAssetCombo({
+                            ...assetPackSelection,
+                            emblemId: e.target.value,
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-md bg-[#0B101B] border border-white/15 text-[11px] text-white focus:outline-none focus:border-[#00F0FF] cursor-pointer"
+                      >
+                        {assetPack.emblems.map((emb) => (
+                          <option key={emb.id} value={emb.id}>
+                            {emb.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="asset-pack-bg-select"
+                        className="block text-[10px] text-slate-400 mb-1"
+                      >
+                        Cosmic Background ({assetPack.backgrounds.length})
+                      </label>
+                      <select
+                        id="asset-pack-bg-select"
+                        value={assetPackSelection.backgroundId}
+                        onChange={(e) =>
+                          onSelectAssetCombo({
+                            ...assetPackSelection,
+                            backgroundId: e.target.value,
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-md bg-[#0B101B] border border-white/15 text-[11px] text-white focus:outline-none focus:border-[#00F0FF] cursor-pointer"
+                      >
+                        {assetPack.backgrounds.map((bg) => (
+                          <option key={bg.id} value={bg.id}>
+                            {bg.name} ({bg.mood})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="asset-pack-particle-select"
+                        className="block text-[10px] text-slate-400 mb-1"
+                      >
+                        Beat-Reactive Particles ({assetPack.particles.length})
+                      </label>
+                      <select
+                        id="asset-pack-particle-select"
+                        value={assetPackSelection.particleId}
+                        onChange={(e) =>
+                          onSelectAssetCombo({
+                            ...assetPackSelection,
+                            particleId: e.target.value,
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-md bg-[#0B101B] border border-white/15 text-[11px] text-white focus:outline-none focus:border-[#00F0FF] cursor-pointer"
+                      >
+                        {assetPack.particles.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
               )}
             </div>
           </section>
@@ -332,6 +540,69 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
                 Background render running — format changes apply on next render.
               </p>
             )}
+          </section>
+
+          {/* 8 Beat-Reactive Divine Canvas Scenes */}
+          <section className="space-y-2.5 pt-4 border-t border-white/10">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xs font-semibold text-slate-300 tracking-wide">
+                Divine Canvas Scenes
+              </h2>
+              <span className="text-[10px] font-medium text-[#00F0FF]">
+                {settings.sceneMode === 'auto' ? 'Auto Matched' : 'Manual'}
+              </span>
+            </div>
+
+            <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#07090F] border border-white/10 cursor-pointer">
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-slate-200">
+                  Auto-Evolve Scenes During Video
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  Crossfade Intro → Bass Drop → Climax
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.autoEvolveScenes}
+                onChange={(e) => onToggleAutoEvolveScenes(e.target.checked)}
+                className="accent-[#00F0FF] w-4 h-4 shrink-0 cursor-pointer"
+              />
+            </label>
+
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => onSelectSceneMode('auto')}
+                className={`px-2.5 py-1 rounded-full border text-[11px] font-semibold transition-colors cursor-pointer ${
+                  settings.sceneMode === 'auto'
+                    ? 'border-[#00F0FF]/60 bg-[#00F0FF]/18 text-[#00F0FF]'
+                    : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.08] text-slate-300'
+                }`}
+              >
+                Auto Match
+              </button>
+              {DIVINE_SCENES.map((scene) => {
+                const isSelected =
+                  settings.sceneMode === scene.id ||
+                  (settings.sceneMode === 'auto' && settings.resolvedSceneId === scene.id);
+                return (
+                  <button
+                    key={scene.id}
+                    type="button"
+                    onClick={() => onSelectSceneMode(scene.id)}
+                    title={scene.mantraHint}
+                    className={`px-2.5 py-1 rounded-full border text-[10px] font-medium transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'border-[#FF6B00]/65 bg-[#FF6B00]/20 text-[#FF9B4E]'
+                        : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.08] text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {scene.name}
+                  </button>
+                );
+              })}
+            </div>
           </section>
 
           {/* Song Color & Animation Theme */}

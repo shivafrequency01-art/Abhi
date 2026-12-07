@@ -1,5 +1,13 @@
 import { MOOD_PRESETS } from '../presets/moodPresets';
-import { AudioMetrics, GeometryMotif, MoodPreset, StudioSettings } from '../types/studio';
+import {
+  AudioMetrics,
+  GeometryMotif,
+  MoodPreset,
+  ShivaAssetPackEngine,
+  ShivaAssetSelection,
+  StudioSettings,
+} from '../types/studio';
+import { getEvolvedSceneBlend, renderDivineScene } from '../utils/divineScenes';
 
 interface Particle {
   x: number;
@@ -68,9 +76,10 @@ export class ShivaVisualizerEngine {
   private shakeX = 0;
   private shakeY = 0;
 
-  private bgImage: HTMLImageElement | null = null;
-  private isManualBgImage = false;
+  private customBgImages: HTMLImageElement[] = [];
   private emblemImage: HTMLImageElement | null = null;
+  private assetPack: ShivaAssetPackEngine | null = null;
+  private assetPackSelection: ShivaAssetSelection | null = null;
 
   // Cached offscreen glow sprites to avoid expensive per-frame shadowBlur
   private spriteKey = '';
@@ -104,13 +113,20 @@ export class ShivaVisualizerEngine {
     }
   }
 
-  public setBackgroundImage(img: HTMLImageElement | null, isManual = true): void {
-    this.bgImage = img;
-    this.isManualBgImage = img !== null && isManual;
+  public setCustomBackgroundImages(images: HTMLImageElement[]): void {
+    this.customBgImages = images;
   }
 
   public setEmblemImage(img: HTMLImageElement | null): void {
     this.emblemImage = img;
+  }
+
+  public setAssetPack(
+    pack: ShivaAssetPackEngine | null,
+    selection: ShivaAssetSelection | null
+  ): void {
+    this.assetPack = pack;
+    this.assetPackSelection = selection;
   }
 
   private resolvePalette(preset: MoodPreset, settings: StudioSettings): ResolvedPalette {
@@ -160,7 +176,7 @@ export class ShivaVisualizerEngine {
     rawMetrics: AudioMetrics,
     settings: StudioSettings,
     dt: number,
-    sourceVideo: HTMLVideoElement | null = null
+    trackProgress01 = 0
   ): void {
     const preset = MOOD_PRESETS[settings.presetId];
     const palette = this.resolvePalette(preset, settings);
@@ -228,20 +244,39 @@ export class ShivaVisualizerEngine {
     ctx.save();
     ctx.clearRect(0, 0, width, height);
 
-    // 1. Background Artwork, Source MP4 Video Backdrop, or Procedural Nebula
-    this.drawBackground(
-      ctx,
-      width,
-      height,
-      cx,
-      cy,
-      minDim,
-      timeSec,
-      bassForce,
-      palette,
-      settings,
-      sourceVideo
-    );
+    const hasAssetPack = Boolean(this.assetPack && this.assetPackSelection);
+
+    if (hasAssetPack && this.assetPack && this.assetPackSelection) {
+      this.assetPack.renderCompositeFrame(
+        ctx,
+        width,
+        height,
+        this.assetPackSelection,
+        {
+          bass: this.smoothBass,
+          mid: this.smoothMid,
+          treble: this.smoothTreble,
+        },
+        timeSec
+      );
+    } else {
+      // 1. Multi-Background Ken Burns Crossfade + 8 Beat-Reactive Divine Canvas Scenes
+      this.drawBackgroundAndDivineScene(
+        ctx,
+        width,
+        height,
+        cx,
+        cy,
+        minDim,
+        timeSec,
+        rawMetrics,
+        bassForce,
+        Math.max(0, bassSpike),
+        palette,
+        settings,
+        trackProgress01
+      );
+    }
 
     // 2. 3D Cosmic Warp Tunnel (Starfield Z-Depth)
     if (settings.enableWarpTunnel) {
@@ -252,37 +287,39 @@ export class ShivaVisualizerEngine {
     ctx.save();
     ctx.translate(this.shakeX, this.shakeY);
 
-    // 3. Volumetric God Rays behind Center Geometry
-    if (settings.enableGodRays) {
-      this.godRayAngle += clampedDt * (0.14 + this.smoothMid * 0.35);
-      this.drawVolumetricGodRays(ctx, cx, cy, minDim, palette, settings, bassForce);
+    if (!hasAssetPack) {
+      // 3. Volumetric God Rays behind Center Geometry
+      if (settings.enableGodRays) {
+        this.godRayAngle += clampedDt * (0.14 + this.smoothMid * 0.35);
+        this.drawVolumetricGodRays(ctx, cx, cy, minDim, palette, settings, bassForce);
+      }
+
+      // 4. Dynamic Sacred Geometry Motif
+      this.mandalaAngle += clampedDt * preset.mandalaSpeed * (1 + this.smoothMid * 1.35);
+      this.drawSacredGeometry(
+        ctx,
+        cx,
+        cy,
+        minDim,
+        timeSec,
+        palette,
+        settings,
+        bassForce,
+        settings.geometryMotif
+      );
+
+      // Optional Center Emblem / Channel Logo inside the Mandala Bindu
+      if (this.emblemImage && this.emblemImage.complete && this.emblemImage.naturalWidth > 0) {
+        this.drawCenterEmblem(ctx, cx, cy, minDim, bassForce, palette);
+      }
+
+      if (this.lightningBolts.length > 0) {
+        this.updateAndDrawLightning(ctx, clampedDt, palette, settings);
+      }
+
+      // 5. Fast Cached-Sprite Particle System
+      this.updateAndDrawParticles(ctx, width, height, cx, cy, clampedDt, preset, palette, settings, bassForce);
     }
-
-    // 4. Dynamic Sacred Geometry Motif
-    this.mandalaAngle += clampedDt * preset.mandalaSpeed * (1 + this.smoothMid * 1.35);
-    this.drawSacredGeometry(
-      ctx,
-      cx,
-      cy,
-      minDim,
-      timeSec,
-      palette,
-      settings,
-      bassForce,
-      settings.geometryMotif
-    );
-
-    // Optional Center Emblem / Channel Logo inside the Mandala Bindu
-    if (this.emblemImage && this.emblemImage.complete && this.emblemImage.naturalWidth > 0) {
-      this.drawCenterEmblem(ctx, cx, cy, minDim, bassForce, palette);
-    }
-
-    if (this.lightningBolts.length > 0) {
-      this.updateAndDrawLightning(ctx, clampedDt, palette, settings);
-    }
-
-    // 5. Fast Cached-Sprite Particle System
-    this.updateAndDrawParticles(ctx, width, height, cx, cy, clampedDt, preset, palette, settings, bassForce);
 
     // 6. Expanding Circular Shockwave Rings + Chromatic Drop Pulse
     this.updateAndDrawShockwaves(ctx, cx, cy, clampedDt, settings);
@@ -320,7 +357,40 @@ export class ShivaVisualizerEngine {
     ctx.restore();
   }
 
-  private drawBackground(
+  private drawKenBurnsImage(
+    ctx: CanvasRenderingContext2D,
+    img: HTMLImageElement,
+    width: number,
+    height: number,
+    imageIndex: number,
+    slotProgress: number,
+    bassForce: number,
+    alpha: number
+  ): void {
+    const mediaW = img.naturalWidth;
+    const mediaH = img.naturalHeight;
+    if (!mediaW || !mediaH || alpha <= 0.005) return;
+
+    const baseScale = Math.max(width / mediaW, height / mediaH);
+    const kenBurnsZoom = 1.04 + slotProgress * 0.09 + Math.min(0.08, bassForce * 0.04);
+    const drawW = mediaW * baseScale * kenBurnsZoom;
+    const drawH = mediaH * baseScale * kenBurnsZoom;
+
+    const panDirX = imageIndex % 2 === 0 ? 1 : -1;
+    const panDirY = imageIndex % 3 === 0 ? 1 : -1;
+    const maxPanX = Math.max(0, (drawW - width) * 0.42);
+    const maxPanY = Math.max(0, (drawH - height) * 0.42);
+    const panProgress = slotProgress - 0.5;
+    const drawX = (width - drawW) * 0.5 + panDirX * panProgress * maxPanX + this.shakeX * 0.4;
+    const drawY = (height - drawH) * 0.5 + panDirY * panProgress * maxPanY + this.shakeY * 0.4;
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    ctx.drawImage(img, drawX, drawY, drawW, drawH);
+    ctx.restore();
+  }
+
+  private drawBackgroundAndDivineScene(
     ctx: CanvasRenderingContext2D,
     width: number,
     height: number,
@@ -328,78 +398,59 @@ export class ShivaVisualizerEngine {
     cy: number,
     minDim: number,
     timeSec: number,
+    metrics: AudioMetrics,
     bassForce: number,
+    beatSpike: number,
     palette: ResolvedPalette,
     settings: StudioSettings,
-    sourceVideo: HTMLVideoElement | null
+    trackProgress01: number
   ): void {
-    const hasReadyBgImage =
-      this.bgImage && this.bgImage.complete && this.bgImage.naturalWidth > 0;
-    const hasReadyVideo =
-      settings.useSourceVideoBg && sourceVideo && sourceVideo.readyState >= 2;
+    const readyCustomImages = this.customBgImages.filter(
+      (img) => img && img.complete && img.naturalWidth > 0
+    );
+    const hasCustomBackgrounds = readyCustomImages.length > 0;
 
-    const activeMedia: HTMLImageElement | HTMLVideoElement | null =
-      hasReadyBgImage && this.isManualBgImage
-        ? this.bgImage
-        : hasReadyVideo
-          ? sourceVideo
-          : hasReadyBgImage
-            ? this.bgImage
-            : null;
+    if (hasCustomBackgrounds) {
+      const slotSec = 9.0;
+      const fadeSec = 1.8;
+      const totalPos = Math.max(0, timeSec) / slotSec;
+      const slotIndex = Math.floor(totalPos);
+      const localSec = (totalPos - slotIndex) * slotSec;
+      const slotProgress = localSec / slotSec;
 
-    if (activeMedia) {
-      const mediaW =
-        activeMedia instanceof HTMLVideoElement ? activeMedia.videoWidth : activeMedia.naturalWidth;
-      const mediaH =
-        activeMedia instanceof HTMLVideoElement ? activeMedia.videoHeight : activeMedia.naturalHeight;
+      const idxA = slotIndex % readyCustomImages.length;
+      const idxB = (idxA + 1) % readyCustomImages.length;
+      const crossfadeAlpha =
+        readyCustomImages.length > 1 && localSec > slotSec - fadeSec
+          ? (localSec - (slotSec - fadeSec)) / fadeSec
+          : 0;
 
-      if (mediaW > 0 && mediaH > 0) {
-        const baseScale = Math.max(width / mediaW, height / mediaH);
-        const pulseZoom = 1.03 + Math.min(0.13, bassForce * 0.06);
-        const drawW = mediaW * baseScale * pulseZoom;
-        const drawH = mediaH * baseScale * pulseZoom;
-        const drawX = (width - drawW) * 0.5 + this.shakeX * 0.5;
-        const drawY = (height - drawH) * 0.5 + this.shakeY * 0.5;
-
-        ctx.drawImage(activeMedia, drawX, drawY, drawW, drawH);
-      }
-    } else {
-      const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
-      bgGrad.addColorStop(0, palette.bgGradientTop);
-      bgGrad.addColorStop(0.55, '#07090F');
-      bgGrad.addColorStop(1, palette.bgGradientBottom);
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, width, height);
-
-      // Drifting cosmic nebula clouds
-      const nebula1X = cx + Math.cos(timeSec * 0.18) * width * 0.14;
-      const nebula1Y = cy + Math.sin(timeSec * 0.14) * height * 0.08;
-      const n1 = ctx.createRadialGradient(
-        nebula1X,
-        nebula1Y,
-        0,
-        nebula1X,
-        nebula1Y,
-        minDim * (0.68 + bassForce * 0.14)
+      this.drawKenBurnsImage(
+        ctx,
+        readyCustomImages[idxA],
+        width,
+        height,
+        idxA,
+        slotProgress,
+        bassForce,
+        1 - crossfadeAlpha
       );
-      n1.addColorStop(0, this.hexToRgba(palette.primaryColor, 0.24 + bassForce * 0.12));
-      n1.addColorStop(0.5, this.hexToRgba(palette.secondaryColor, 0.1));
-      n1.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = n1;
-      ctx.fillRect(0, 0, width, height);
-
-      const nebula2X = cx - Math.sin(timeSec * 0.13) * width * 0.18;
-      const nebula2Y = cy + Math.cos(timeSec * 0.16) * height * 0.12;
-      const n2 = ctx.createRadialGradient(nebula2X, nebula2Y, 0, nebula2X, nebula2Y, minDim * 0.52);
-      n2.addColorStop(0, this.hexToRgba(palette.secondaryColor, 0.17 + this.smoothMid * 0.09));
-      n2.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = n2;
-      ctx.fillRect(0, 0, width, height);
+      if (crossfadeAlpha > 0.005 && readyCustomImages.length > 1) {
+        this.drawKenBurnsImage(
+          ctx,
+          readyCustomImages[idxB],
+          width,
+          height,
+          idxB,
+          Math.max(0, (localSec - (slotSec - fadeSec)) / slotSec),
+          bassForce,
+          crossfadeAlpha
+        );
+      }
     }
 
     // Cached radial scrim + edge vignette
-    const hasMediaOverlay = Boolean(activeMedia);
-    const overlayKey = `${width}x${height}|${palette.bgGradientTop}|${hasMediaOverlay ? 1 : 0}`;
+    const overlayKey = `${width}x${height}|${palette.bgGradientTop}|${hasCustomBackgrounds ? 1 : 0}`;
     if (overlayKey !== this.overlayCacheKey || !this.overlayCacheCanvas) {
       this.overlayCacheKey = overlayKey;
       const oc = this.overlayCacheCanvas || document.createElement('canvas');
@@ -408,7 +459,7 @@ export class ShivaVisualizerEngine {
       const oCtx = oc.getContext('2d');
       if (oCtx) {
         oCtx.clearRect(0, 0, width, height);
-        if (hasMediaOverlay) {
+        if (hasCustomBackgrounds) {
           const tint = oCtx.createRadialGradient(
             cx,
             cy,
@@ -417,9 +468,9 @@ export class ShivaVisualizerEngine {
             cy,
             Math.max(width, height) * 0.72
           );
-          tint.addColorStop(0, this.hexToRgba(palette.bgGradientTop, 0.34));
-          tint.addColorStop(0.6, 'rgba(7, 9, 15, 0.58)');
-          tint.addColorStop(1, 'rgba(4, 6, 12, 0.9)');
+          tint.addColorStop(0, this.hexToRgba(palette.bgGradientTop, 0.3));
+          tint.addColorStop(0.6, 'rgba(7, 9, 15, 0.52)');
+          tint.addColorStop(1, 'rgba(4, 6, 12, 0.85)');
           oCtx.fillStyle = tint;
           oCtx.fillRect(0, 0, width, height);
         }
@@ -433,13 +484,65 @@ export class ShivaVisualizerEngine {
           Math.max(width, height) * 0.78
         );
         vignette.addColorStop(0, 'rgba(0,0,0,0)');
-        vignette.addColorStop(1, 'rgba(3, 5, 10, 0.72)');
+        vignette.addColorStop(1, 'rgba(3, 5, 10, 0.68)');
         oCtx.fillStyle = vignette;
         oCtx.fillRect(0, 0, width, height);
       }
       this.overlayCacheCanvas = oc;
     }
-    ctx.drawImage(this.overlayCacheCanvas, 0, 0);
+
+    if (hasCustomBackgrounds) {
+      ctx.drawImage(this.overlayCacheCanvas, 0, 0);
+    }
+
+    // Render active Divine Scene (with Auto-Evolve smooth crossfades across track progression)
+    const primarySceneId =
+      settings.sceneMode === 'auto' ? settings.resolvedSceneId : settings.sceneMode;
+    const { sceneA, sceneB, blendB } = getEvolvedSceneBlend(
+      primarySceneId,
+      trackProgress01,
+      settings.autoEvolveScenes
+    );
+
+    renderDivineScene({
+      ctx,
+      width,
+      height,
+      cx,
+      cy,
+      minDim,
+      timeSec,
+      sceneId: sceneA,
+      metrics,
+      bassForce,
+      beatSpike,
+      glowStrength: settings.glowStrength,
+      alpha: hasCustomBackgrounds ? 1 - blendB : 1,
+      transparentBackdrop: hasCustomBackgrounds,
+    });
+
+    if (blendB > 0.005 && sceneB !== sceneA) {
+      renderDivineScene({
+        ctx,
+        width,
+        height,
+        cx,
+        cy,
+        minDim,
+        timeSec,
+        sceneId: sceneB,
+        metrics,
+        bassForce,
+        beatSpike,
+        glowStrength: settings.glowStrength,
+        alpha: blendB,
+        transparentBackdrop: hasCustomBackgrounds,
+      });
+    }
+
+    if (!hasCustomBackgrounds) {
+      ctx.drawImage(this.overlayCacheCanvas, 0, 0);
+    }
   }
 
   private updateAndDrawWarpTunnel(

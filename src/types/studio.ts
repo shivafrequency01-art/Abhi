@@ -19,6 +19,77 @@ export type GeometryMotif =
   | 'kailash-chakra'
   | 'cosmic-orbit';
 
+export type DivineSceneId =
+  | 'mahakal-agni'
+  | 'nataraja-tandav'
+  | 'adiyogi-kailash'
+  | 'jyotirlinga-temple'
+  | 'cosmic-om-mandala'
+  | 'trishul-storm'
+  | 'kundalini-chakras'
+  | 'kashi-ganga-aarti';
+
+export type DivineSceneMode = 'auto' | DivineSceneId;
+
+export interface CustomBackgroundAsset {
+  id: string;
+  name: string;
+  url: string;
+  image: HTMLImageElement;
+}
+
+export interface ShivaAssetEmblem {
+  id: string;
+  name: string;
+  type: string;
+  tags: string[];
+}
+
+export interface ShivaAssetBackground {
+  id: string;
+  name: string;
+  mood: string;
+  c1: string;
+  c2: string;
+  c3: string;
+  glow: string;
+}
+
+export interface ShivaAssetParticle {
+  id: string;
+  name: string;
+}
+
+export interface ShivaAssetSelection {
+  emblemId: string;
+  backgroundId: string;
+  particleId: string;
+}
+
+export interface ShivaAssetPackEngine {
+  version: string;
+  totalCombinations: number;
+  emblems: ShivaAssetEmblem[];
+  backgrounds: ShivaAssetBackground[];
+  particles: ShivaAssetParticle[];
+  matchAssetForSong: (
+    topic: string,
+    style: string
+  ) => {
+    emblem: ShivaAssetEmblem;
+    background: ShivaAssetBackground;
+    particle: ShivaAssetParticle;
+  };
+  renderCompositeFrame: (
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    selection: ShivaAssetSelection,
+    audioData: { bass: number; mid: number; treble: number },
+    time: number
+  ) => void;
+}
+
 export interface ThemePalette {
   themeLabel: string;
   primaryColor: string;
@@ -52,6 +123,9 @@ export interface MoodPreset {
 
 export interface StudioSettings {
   presetId: MoodPresetId;
+  sceneMode: DivineSceneMode;
+  resolvedSceneId: DivineSceneId;
+  autoEvolveScenes: boolean;
   aspectRatio: AspectRatioMode;
   exportQuality: ExportQualityMode;
   geometryMotif: GeometryMotif;
@@ -64,7 +138,6 @@ export interface StudioSettings {
   channelSubtitle: string;
   mantraCaption: string;
   showOverlay: boolean;
-  useSourceVideoBg: boolean;
   enableGodRays: boolean;
   enableWarpTunnel: boolean;
   enableChromaticDrop: boolean;

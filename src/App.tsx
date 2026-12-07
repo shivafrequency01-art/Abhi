@@ -18,7 +18,11 @@ import { MOOD_PRESETS } from './presets/moodPresets';
 import {
   AiSetupResponse,
   AudioStyleAnalysis,
+  CustomBackgroundAsset,
+  DivineSceneMode,
   MoodPresetId,
+  ShivaAssetPackEngine,
+  ShivaAssetSelection,
   ShivaMusicStyle,
   StudioSettings,
 } from './types/studio';
@@ -35,15 +39,22 @@ import {
   generateThemeForSong,
 } from './utils/songThemeGenerator';
 import { getPresetForShivaStyle } from './utils/audioStyleDetector';
+import { matchDivineScene } from './utils/divineScenes';
+import { generateAutoCenterLogo } from './utils/autoArtAndLogoGenerator';
 import {
-  generateAutoCenterLogo,
-  generateAutoCoverArtwork,
-} from './utils/autoArtAndLogoGenerator';
+  clearSavedDivineAssetPack,
+  getSavedDivineAssetPack,
+  loadShivaAssetPackFromHtml,
+  saveDivineAssetPackToStorage,
+} from './utils/shivaAssetPackLoader';
 
 const DEFAULT_PRESET = MOOD_PRESETS['tandav-fire'];
 
 const INITIAL_SETTINGS: StudioSettings = {
   presetId: 'tandav-fire',
+  sceneMode: 'auto',
+  resolvedSceneId: 'mahakal-agni',
+  autoEvolveScenes: true,
   aspectRatio: '16:9',
   exportQuality: 'fast-hd',
   geometryMotif: DEFAULT_PRESET.defaultGeometry,
@@ -56,7 +67,6 @@ const INITIAL_SETTINGS: StudioSettings = {
   channelSubtitle: 'SHIVA FREQUENCY',
   mantraCaption: 'ॐ नमः शिवाय · हर हर महादेव',
   showOverlay: true,
-  useSourceVideoBg: true,
   enableGodRays: true,
   enableWarpTunnel: true,
   enableChromaticDrop: true,
@@ -68,11 +78,9 @@ export default function App() {
   const [settings, setSettings] = useState<StudioSettings>(INITIAL_SETTINGS);
 
   const [audioFileName, setAudioFileName] = useState<string | null>(null);
-  const [hasSourceVideo, setHasSourceVideo] = useState(false);
   const [isDemoMode, setIsDemoMode] = useState(false);
-  const [artworkFileName, setArtworkFileName] = useState<string | null>(null);
+  const [customBgAssets, setCustomBgAssets] = useState<CustomBackgroundAsset[]>([]);
   const [emblemFileName, setEmblemFileName] = useState<string | null>(null);
-  const [autoArtworkLabel, setAutoArtworkLabel] = useState<string | null>(null);
   const [autoEmblemLabel, setAutoEmblemLabel] = useState<string | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
 
@@ -91,6 +99,10 @@ export default function App() {
   const [detectedStyle, setDetectedStyle] = useState<ShivaMusicStyle>(DEFAULT_SHIVA_STYLE);
   const [audioAnalysis, setAudioAnalysis] = useState<AudioStyleAnalysis | null>(null);
   const [autoSeoSignal, setAutoSeoSignal] = useState(0);
+  const [assetPack, setAssetPack] = useState<ShivaAssetPackEngine | null>(null);
+  const [assetPackName, setAssetPackName] = useState<string | null>(null);
+  const [assetPackSelection, setAssetPackSelection] = useState<ShivaAssetSelection | null>(null);
+  const [assetPackAutoMatch, setAssetPackAutoMatch] = useState(true);
   const [statusBanner, setStatusBanner] = useState<{
     type: 'error' | 'success';
     message: string;
@@ -103,17 +115,23 @@ export default function App() {
   const audioEngineRef = useRef<AudioEngine | null>(null);
   const visualizerRef = useRef<ShivaVisualizerEngine | null>(null);
   const settingsRef = useRef<StudioSettings>(INITIAL_SETTINGS);
-  const bgImageRef = useRef<HTMLImageElement | null>(null);
+  const customBgAssetsRef = useRef<CustomBackgroundAsset[]>([]);
   const emblemImageRef = useRef<HTMLImageElement | null>(null);
-  const manualArtworkRef = useRef(false);
   const manualEmblemRef = useRef(false);
   const autoVisualsGenRef = useRef(0);
   const songBaseNameRef = useRef<string>(INITIAL_SETTINGS.trackTitle);
+  const mainTopicRef = useRef<string>('');
+  const audioFileNameRef = useRef<string | null>(null);
+  const detectedStyleRef = useRef<ShivaMusicStyle>(DEFAULT_SHIVA_STYLE);
+  const assetPackRef = useRef<ShivaAssetPackEngine | null>(null);
+  const assetPackNameRef = useRef<string | null>(null);
+  const assetPackSelectionRef = useRef<ShivaAssetSelection | null>(null);
+  const assetPackAutoMatchRef = useRef(true);
+  const assetPackDestroyRef = useRef<(() => void) | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
   const exportJobIdRef = useRef(0);
   const uploadSeqRef = useRef(0);
   const manualCancelRef = useRef(false);
-  const artworkUrlRef = useRef<string | null>(null);
   const emblemUrlRef = useRef<string | null>(null);
   const lastExportUrlRef = useRef<string | null>(null);
   const renderedSignatureRef = useRef<string | null>(null);
@@ -124,47 +142,31 @@ export default function App() {
     settingsRef.current = settings;
   }, [settings]);
 
+  useEffect(() => {
+    audioFileNameRef.current = audioFileName;
+  }, [audioFileName]);
+
+  useEffect(() => {
+    detectedStyleRef.current = detectedStyle;
+  }, [detectedStyle]);
+
   const syncAutoVisuals = useCallback(
-    async (songName: string, targetSettings: StudioSettings, salt: number) => {
+    async (_songName: string, targetSettings: StudioSettings, _salt: number) => {
       const genId = ++autoVisualsGenRef.current;
-      const tasks: Promise<void>[] = [];
-
-      if (!manualArtworkRef.current) {
-        tasks.push(
-          generateAutoCoverArtwork({
-            songName,
-            presetId: targetSettings.presetId,
-            palette: targetSettings.customPalette,
-            aspectRatio: targetSettings.aspectRatio,
-            salt,
-          }).then(({ image, label }) => {
-            if (autoVisualsGenRef.current !== genId || manualArtworkRef.current) return;
-            bgImageRef.current = image;
-            visualizerRef.current?.setBackgroundImage(image, false);
-            setAutoArtworkLabel(label);
-          })
-        );
-      }
-
-      if (!manualEmblemRef.current) {
-        tasks.push(
-          generateAutoCenterLogo({
-            presetId: targetSettings.presetId,
-            palette: targetSettings.customPalette,
-            motif: targetSettings.geometryMotif,
-          }).then(({ image, label }) => {
-            if (autoVisualsGenRef.current !== genId || manualEmblemRef.current) return;
-            emblemImageRef.current = image;
-            visualizerRef.current?.setEmblemImage(image);
-            setAutoEmblemLabel(label);
-          })
-        );
-      }
+      if (manualEmblemRef.current) return;
 
       try {
-        await Promise.all(tasks);
+        const { image, label } = await generateAutoCenterLogo({
+          presetId: targetSettings.presetId,
+          palette: targetSettings.customPalette,
+          motif: targetSettings.geometryMotif,
+        });
+        if (autoVisualsGenRef.current !== genId || manualEmblemRef.current) return;
+        emblemImageRef.current = image;
+        visualizerRef.current?.setEmblemImage(image);
+        setAutoEmblemLabel(label);
       } catch {
-        // Fallback silently to procedural canvas background & sacred mandala
+        // Fallback silently to procedural sacred mandala
       }
     },
     []
@@ -177,6 +179,40 @@ export default function App() {
     audioEngineRef.current = audioEngine;
     visualizerRef.current = visualizer;
     void syncAutoVisuals(INITIAL_SETTINGS.trackTitle, INITIAL_SETTINGS, 0);
+
+    let unmounted = false;
+    const savedPack = getSavedDivineAssetPack();
+    if (savedPack) {
+      void loadShivaAssetPackFromHtml(savedPack.htmlContent)
+        .then(({ engine: packEngine, destroy }) => {
+          if (unmounted) {
+            destroy();
+            return;
+          }
+          assetPackDestroyRef.current?.();
+          assetPackDestroyRef.current = destroy;
+          assetPackRef.current = packEngine;
+          assetPackNameRef.current = savedPack.fileName;
+          setAssetPack(packEngine);
+          setAssetPackName(savedPack.fileName);
+
+          const matched = packEngine.matchAssetForSong(
+            mainTopicRef.current || songBaseNameRef.current,
+            detectedStyleRef.current
+          );
+          const sel: ShivaAssetSelection = {
+            emblemId: matched.emblem.id,
+            backgroundId: matched.background.id,
+            particleId: matched.particle.id,
+          };
+          assetPackSelectionRef.current = sel;
+          setAssetPackSelection(sel);
+          visualizer.setAssetPack(packEngine, sel);
+        })
+        .catch(() => {
+          clearSavedDivineAssetPack();
+        });
+    }
 
     audioEngine.setOnEnded(() => {
       setIsPlaying(false);
@@ -204,7 +240,13 @@ export default function App() {
         const ctx = canvas.getContext('2d');
         if (ctx) {
           const { freqData, timeData, metrics } = audioEngine.getAnalyserData();
-          const sourceVideo = audioEngine.getVideoElement();
+          const mode = audioEngine.getMode();
+          const trackTime = mode !== 'none' ? audioEngine.getCurrentTime() : now / 1000;
+          const trackDur = durationRef.current > 1 ? durationRef.current : 45;
+          const progress01 =
+            mode !== 'none'
+              ? Math.min(1, Math.max(0, trackTime / trackDur))
+              : ((now / 1000) % 45) / 45;
           visualizer.renderFrame(
             ctx,
             targetW,
@@ -215,7 +257,7 @@ export default function App() {
             metrics,
             currentSettings,
             dt,
-            sourceVideo
+            progress01
           );
         }
       }
@@ -236,11 +278,14 @@ export default function App() {
     rafId = requestAnimationFrame(tick);
 
     return () => {
+      unmounted = true;
       cancelAnimationFrame(rafId);
       exportAbortRef.current?.abort();
-      if (artworkUrlRef.current) {
-        URL.revokeObjectURL(artworkUrlRef.current);
-      }
+      assetPackDestroyRef.current?.();
+      assetPackDestroyRef.current = null;
+      customBgAssetsRef.current.forEach((asset) => {
+        URL.revokeObjectURL(asset.url);
+      });
       if (emblemUrlRef.current) {
         URL.revokeObjectURL(emblemUrlRef.current);
       }
@@ -275,6 +320,9 @@ export default function App() {
       JSON.stringify({
         sourceTag,
         presetId: s.presetId,
+        sceneMode: s.sceneMode,
+        resolvedSceneId: s.resolvedSceneId,
+        autoEvolveScenes: s.autoEvolveScenes,
         aspectRatio: s.aspectRatio,
         exportQuality: s.exportQuality,
         geometryMotif: s.geometryMotif,
@@ -287,13 +335,16 @@ export default function App() {
         channelSubtitle: s.channelSubtitle,
         mantraCaption: s.mantraCaption,
         showOverlay: s.showOverlay,
-        useSourceVideoBg: s.useSourceVideoBg,
         enableGodRays: s.enableGodRays,
         enableWarpTunnel: s.enableWarpTunnel,
         enableChromaticDrop: s.enableChromaticDrop,
         enableReactiveFrame: s.enableReactiveFrame,
-        manualArt: manualArtworkRef.current ? artworkUrlRef.current : 'auto',
+        customBgs: customBgAssetsRef.current.map((a) => a.id).join(','),
         manualEmblem: manualEmblemRef.current ? emblemUrlRef.current : 'auto',
+        assetPackName: assetPackNameRef.current ?? null,
+        assetPackSelection: assetPackSelectionRef.current
+          ? `${assetPackSelectionRef.current.emblemId}|${assetPackSelectionRef.current.backgroundId}|${assetPackSelectionRef.current.particleId}`
+          : null,
       }),
     []
   );
@@ -333,11 +384,10 @@ export default function App() {
         const { blob, blobUrl, filename } = await exportVideoFast({
           audioBuffer,
           settings: targetSettings,
-          bgImage: bgImageRef.current,
-          hasManualArtwork: manualArtworkRef.current,
+          customBgImages: customBgAssetsRef.current.map((a) => a.image),
           emblemImage: emblemImageRef.current,
-          sourceVideoUrl: engine.getSourceUrl(),
-          sourceVideoFile: targetFile,
+          assetPack: assetPackRef.current,
+          assetPackSelection: assetPackSelectionRef.current,
           onProgress: (pct) => {
             if (exportJobIdRef.current === jobId) {
               setExportProgress(pct);
@@ -406,7 +456,7 @@ export default function App() {
         renderedSignatureRef.current = null;
         setRenderedVideo(null);
 
-        const { duration: dur, hasVideo } = await engine.loadFile(file);
+        const { duration: dur } = await engine.loadFile(file);
         if (uploadSeqRef.current !== uploadSeq) return;
 
         const baseName = file.name.replace(/\.[^/.]+$/, '');
@@ -420,7 +470,6 @@ export default function App() {
         songBaseNameRef.current = baseName;
 
         setAudioFileName(file.name);
-        setHasSourceVideo(hasVideo);
         setIsDemoMode(false);
         setDuration(dur);
         setCurrentTime(0);
@@ -436,10 +485,20 @@ export default function App() {
         const stylePreset = MOOD_PRESETS[analysis.presetId];
         const useSongPalette = songTheme.presetId === analysis.presetId;
 
+        const matchedSceneId = matchDivineScene({
+          topic: mainTopicRef.current,
+          filename: file.name,
+          style: analysis.style,
+        });
+
         const nextSettings: StudioSettings = {
           ...settingsRef.current,
           ...songTheme,
           presetId: stylePreset.id,
+          resolvedSceneId:
+            settingsRef.current.sceneMode === 'auto'
+              ? matchedSceneId
+              : settingsRef.current.sceneMode,
           customPalette: useSongPalette ? songTheme.customPalette ?? null : null,
           geometryMotif: useSongPalette
             ? songTheme.geometryMotif ?? stylePreset.defaultGeometry
@@ -449,13 +508,28 @@ export default function App() {
           glowStrength: stylePreset.defaultGlowStrength,
           visualizerStyle: analysis.visualizerStyle,
           trackTitle: cleanTitle,
-          useSourceVideoBg: hasVideo,
         };
         settingsRef.current = nextSettings;
         setSettings(nextSettings);
         setDetectedStyle(analysis.style);
+        detectedStyleRef.current = analysis.style;
         setAudioAnalysis(analysis);
         setAutoSeoSignal((n) => n + 1);
+
+        if (assetPackRef.current && assetPackAutoMatchRef.current) {
+          const matched = assetPackRef.current.matchAssetForSong(
+            mainTopicRef.current || cleanTitle || baseName,
+            analysis.style
+          );
+          const nextSel: ShivaAssetSelection = {
+            emblemId: matched.emblem.id,
+            backgroundId: matched.background.id,
+            particleId: matched.particle.id,
+          };
+          assetPackSelectionRef.current = nextSel;
+          setAssetPackSelection(nextSel);
+          visualizerRef.current?.setAssetPack(assetPackRef.current, nextSel);
+        }
 
         await syncAutoVisuals(baseName, nextSettings, 0);
         if (uploadSeqRef.current !== uploadSeq) return;
@@ -503,7 +577,6 @@ export default function App() {
       const demoTheme = generateThemeForSong('Mahakal Tandav Demo', dur, themeSaltRef.current);
 
       setAudioFileName(null);
-      setHasSourceVideo(false);
       setIsDemoMode(true);
       setDuration(dur);
       setCurrentTime(0);
@@ -516,17 +589,42 @@ export default function App() {
       if (uploadSeqRef.current !== uploadSeq) return;
       const stylePreset = MOOD_PRESETS[analysis.presetId];
 
+      const matchedSceneId = matchDivineScene({
+        topic: mainTopicRef.current,
+        filename: 'Mahakal Tandav Demo',
+        style: analysis.style,
+      });
+
       const nextSettings: StudioSettings = {
         ...settingsRef.current,
         ...demoTheme,
         presetId: stylePreset.id,
+        resolvedSceneId:
+          settingsRef.current.sceneMode === 'auto'
+            ? matchedSceneId
+            : settingsRef.current.sceneMode,
         visualizerStyle: analysis.visualizerStyle,
       };
       settingsRef.current = nextSettings;
       setSettings(nextSettings);
       setDetectedStyle(analysis.style);
+      detectedStyleRef.current = analysis.style;
       setAudioAnalysis(analysis);
       setAutoSeoSignal((n) => n + 1);
+      if (assetPackRef.current && assetPackAutoMatchRef.current) {
+        const matched = assetPackRef.current.matchAssetForSong(
+          mainTopicRef.current || 'Mahakal Tandav Demo',
+          analysis.style
+        );
+        const nextSel: ShivaAssetSelection = {
+          emblemId: matched.emblem.id,
+          backgroundId: matched.background.id,
+          particleId: matched.particle.id,
+        };
+        assetPackSelectionRef.current = nextSel;
+        setAssetPackSelection(nextSel);
+        visualizerRef.current?.setAssetPack(assetPackRef.current, nextSel);
+      }
       void syncAutoVisuals('Mahakal Tandav Demo', nextSettings, themeSaltRef.current);
     } catch (err) {
       showBanner(
@@ -536,47 +634,66 @@ export default function App() {
     }
   }, [showBanner, syncAutoVisuals]);
 
-  const handleArtworkUpload = useCallback(
-    (file: File) => {
-      const visualizer = visualizerRef.current;
-      if (!visualizer) return;
+  const handleAddCustomBackgrounds = useCallback(
+    async (files: FileList | File[]) => {
+      const fileArray = Array.from(files).filter((f) => f.type.startsWith('image/'));
+      if (fileArray.length === 0) return;
 
-      if (artworkUrlRef.current) {
-        URL.revokeObjectURL(artworkUrlRef.current);
-        artworkUrlRef.current = null;
+      const loaded: CustomBackgroundAsset[] = [];
+      await Promise.all(
+        fileArray.map(
+          (file) =>
+            new Promise<void>((resolve) => {
+              const url = URL.createObjectURL(file);
+              const img = new Image();
+              img.onload = () => {
+                loaded.push({
+                  id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+                  name: file.name,
+                  url,
+                  image: img,
+                });
+                resolve();
+              };
+              img.onerror = () => {
+                URL.revokeObjectURL(url);
+                resolve();
+              };
+              img.src = url;
+            })
+        )
+      );
+
+      if (loaded.length === 0) {
+        showBanner('error', 'Failed to decode background image(s). Please try JPG, PNG, or WebP.');
+        return;
       }
 
-      const url = URL.createObjectURL(file);
-      artworkUrlRef.current = url;
-
-      const img = new Image();
-      img.onload = () => {
-        manualArtworkRef.current = true;
-        bgImageRef.current = img;
-        visualizer.setBackgroundImage(img, true);
-        setArtworkFileName(file.name);
-      };
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        artworkUrlRef.current = null;
-        showBanner('error', 'Failed to decode artwork image. Please try JPG, PNG, or WebP.');
-      };
-      img.src = url;
+      const nextAssets = [...customBgAssetsRef.current, ...loaded];
+      customBgAssetsRef.current = nextAssets;
+      setCustomBgAssets(nextAssets);
+      visualizerRef.current?.setCustomBackgroundImages(nextAssets.map((a) => a.image));
     },
     [showBanner]
   );
 
-  const handleClearArtwork = useCallback(() => {
-    manualArtworkRef.current = false;
-    bgImageRef.current = null;
-    visualizerRef.current?.setBackgroundImage(null, false);
-    if (artworkUrlRef.current) {
-      URL.revokeObjectURL(artworkUrlRef.current);
-      artworkUrlRef.current = null;
+  const handleRemoveCustomBackground = useCallback((id: string) => {
+    const target = customBgAssetsRef.current.find((a) => a.id === id);
+    if (target) {
+      URL.revokeObjectURL(target.url);
     }
-    setArtworkFileName(null);
-    void syncAutoVisuals(songBaseNameRef.current, settingsRef.current, themeSaltRef.current);
-  }, [syncAutoVisuals]);
+    const nextAssets = customBgAssetsRef.current.filter((a) => a.id !== id);
+    customBgAssetsRef.current = nextAssets;
+    setCustomBgAssets(nextAssets);
+    visualizerRef.current?.setCustomBackgroundImages(nextAssets.map((a) => a.image));
+  }, []);
+
+  const handleClearCustomBackgrounds = useCallback(() => {
+    customBgAssetsRef.current.forEach((a) => URL.revokeObjectURL(a.url));
+    customBgAssetsRef.current = [];
+    setCustomBgAssets([]);
+    visualizerRef.current?.setCustomBackgroundImages([]);
+  }, []);
 
   const handleEmblemUpload = useCallback(
     (file: File) => {
@@ -743,11 +860,22 @@ export default function App() {
   const handleSelectMusicStyle = useCallback(
     (style: ShivaMusicStyle) => {
       setDetectedStyle(style);
+      detectedStyleRef.current = style;
       const mapped = getPresetForShivaStyle(style);
       const preset = MOOD_PRESETS[mapped.presetId] ?? MOOD_PRESETS['tandav-fire'];
+      const matchedSceneId = matchDivineScene({
+        topic: mainTopicRef.current,
+        filename: audioFileNameRef.current,
+        style,
+        preferStyle: true,
+      });
       const nextSettings: StudioSettings = {
         ...settingsRef.current,
         presetId: preset.id,
+        resolvedSceneId:
+          settingsRef.current.sceneMode === 'auto'
+            ? matchedSceneId
+            : settingsRef.current.sceneMode,
         customPalette: null,
         geometryMotif: preset.defaultGeometry,
         bassPulseIntensity: preset.defaultBassPulse,
@@ -757,17 +885,201 @@ export default function App() {
       };
       settingsRef.current = nextSettings;
       setSettings(nextSettings);
+      if (assetPackRef.current && assetPackAutoMatchRef.current) {
+        const matched = assetPackRef.current.matchAssetForSong(
+          mainTopicRef.current || songBaseNameRef.current,
+          style
+        );
+        const nextSel: ShivaAssetSelection = {
+          emblemId: matched.emblem.id,
+          backgroundId: matched.background.id,
+          particleId: matched.particle.id,
+        };
+        assetPackSelectionRef.current = nextSel;
+        setAssetPackSelection(nextSel);
+        visualizerRef.current?.setAssetPack(assetPackRef.current, nextSel);
+      }
       void syncAutoVisuals(songBaseNameRef.current, nextSettings, themeSaltRef.current);
     },
     [syncAutoVisuals]
   );
 
+  const handleMainTopicChange = useCallback((topic: string) => {
+    mainTopicRef.current = topic;
+    if (settingsRef.current.sceneMode === 'auto') {
+      const matchedSceneId = matchDivineScene({
+        topic,
+        filename: audioFileNameRef.current,
+        style: detectedStyleRef.current,
+      });
+      if (settingsRef.current.resolvedSceneId !== matchedSceneId) {
+        const nextSettings: StudioSettings = {
+          ...settingsRef.current,
+          resolvedSceneId: matchedSceneId,
+        };
+        settingsRef.current = nextSettings;
+        setSettings(nextSettings);
+      }
+    }
+    if (assetPackRef.current && assetPackAutoMatchRef.current) {
+      const matched = assetPackRef.current.matchAssetForSong(
+        topic || songBaseNameRef.current,
+        detectedStyleRef.current
+      );
+      const nextSel: ShivaAssetSelection = {
+        emblemId: matched.emblem.id,
+        backgroundId: matched.background.id,
+        particleId: matched.particle.id,
+      };
+      assetPackSelectionRef.current = nextSel;
+      setAssetPackSelection(nextSel);
+      visualizerRef.current?.setAssetPack(assetPackRef.current, nextSel);
+    }
+  }, []);
+
+  const handleLoadAssetPackHtml = useCallback(
+    async (file: File) => {
+      try {
+        const htmlContent = await file.text();
+        const { engine: packEngine, destroy } = await loadShivaAssetPackFromHtml(htmlContent);
+        assetPackDestroyRef.current?.();
+        assetPackDestroyRef.current = destroy;
+        assetPackRef.current = packEngine;
+        assetPackNameRef.current = file.name;
+        saveDivineAssetPackToStorage(htmlContent, file.name);
+
+        setAssetPack(packEngine);
+        setAssetPackName(file.name);
+        assetPackAutoMatchRef.current = true;
+        setAssetPackAutoMatch(true);
+
+        const matched = packEngine.matchAssetForSong(
+          mainTopicRef.current || songBaseNameRef.current,
+          detectedStyleRef.current
+        );
+        const sel: ShivaAssetSelection = {
+          emblemId: matched.emblem.id,
+          backgroundId: matched.background.id,
+          particleId: matched.particle.id,
+        };
+        assetPackSelectionRef.current = sel;
+        setAssetPackSelection(sel);
+        visualizerRef.current?.setAssetPack(packEngine, sel);
+        showBanner(
+          'success',
+          `Loaded ${file.name} (${packEngine.totalCombinations.toLocaleString()} combinations)`
+        );
+      } catch (err) {
+        showBanner(
+          'error',
+          err instanceof Error ? err.message : 'Failed to load Divine Assets Pack HTML.'
+        );
+      }
+    },
+    [showBanner]
+  );
+
+  const handleClearAssetPack = useCallback(() => {
+    assetPackDestroyRef.current?.();
+    assetPackDestroyRef.current = null;
+    assetPackRef.current = null;
+    assetPackNameRef.current = null;
+    assetPackSelectionRef.current = null;
+    clearSavedDivineAssetPack();
+    setAssetPack(null);
+    setAssetPackName(null);
+    setAssetPackSelection(null);
+    visualizerRef.current?.setAssetPack(null, null);
+    showBanner('success', 'Unloaded Divine Assets Pack (using built-in scenes)');
+  }, [showBanner]);
+
+  const handleSelectAssetCombo = useCallback((selection: ShivaAssetSelection) => {
+    assetPackAutoMatchRef.current = false;
+    setAssetPackAutoMatch(false);
+    assetPackSelectionRef.current = selection;
+    setAssetPackSelection(selection);
+    visualizerRef.current?.setAssetPack(assetPackRef.current, selection);
+  }, []);
+
+  const handleToggleAssetPackAutoMatch = useCallback((enabled: boolean) => {
+    assetPackAutoMatchRef.current = enabled;
+    setAssetPackAutoMatch(enabled);
+    if (enabled && assetPackRef.current) {
+      const matched = assetPackRef.current.matchAssetForSong(
+        mainTopicRef.current || songBaseNameRef.current,
+        detectedStyleRef.current
+      );
+      const sel: ShivaAssetSelection = {
+        emblemId: matched.emblem.id,
+        backgroundId: matched.background.id,
+        particleId: matched.particle.id,
+      };
+      assetPackSelectionRef.current = sel;
+      setAssetPackSelection(sel);
+      visualizerRef.current?.setAssetPack(assetPackRef.current, sel);
+    }
+  }, []);
+
+  const handleRandomAssetCombo = useCallback(() => {
+    const pack = assetPackRef.current;
+    if (!pack || pack.emblems.length === 0 || pack.backgrounds.length === 0 || pack.particles.length === 0) {
+      return;
+    }
+    const sel: ShivaAssetSelection = {
+      emblemId: pack.emblems[Math.floor(Math.random() * pack.emblems.length)].id,
+      backgroundId: pack.backgrounds[Math.floor(Math.random() * pack.backgrounds.length)].id,
+      particleId: pack.particles[Math.floor(Math.random() * pack.particles.length)].id,
+    };
+    assetPackAutoMatchRef.current = false;
+    setAssetPackAutoMatch(false);
+    assetPackSelectionRef.current = sel;
+    setAssetPackSelection(sel);
+    visualizerRef.current?.setAssetPack(pack, sel);
+  }, []);
+
+  const handleSelectSceneMode = useCallback((mode: DivineSceneMode) => {
+    const resolvedSceneId =
+      mode === 'auto'
+        ? matchDivineScene({
+            topic: mainTopicRef.current,
+            filename: audioFileNameRef.current,
+            style: detectedStyleRef.current,
+          })
+        : mode;
+    const nextSettings: StudioSettings = {
+      ...settingsRef.current,
+      sceneMode: mode,
+      resolvedSceneId,
+    };
+    settingsRef.current = nextSettings;
+    setSettings(nextSettings);
+  }, []);
+
+  const handleToggleAutoEvolveScenes = useCallback((enabled: boolean) => {
+    const nextSettings: StudioSettings = {
+      ...settingsRef.current,
+      autoEvolveScenes: enabled,
+    };
+    settingsRef.current = nextSettings;
+    setSettings(nextSettings);
+  }, []);
+
   const handleApplyAiSetup = useCallback(
     (setup: AiSetupResponse) => {
       const preset = MOOD_PRESETS[setup.presetId] ?? MOOD_PRESETS['tandav-fire'];
+      const activeStyle = setup.detectedStyle ?? detectedStyleRef.current;
+      const matchedSceneId = matchDivineScene({
+        topic: mainTopicRef.current || setup.trackTitle,
+        filename: audioFileNameRef.current,
+        style: activeStyle,
+      });
       const nextSettings: StudioSettings = {
         ...settingsRef.current,
         presetId: preset.id,
+        resolvedSceneId:
+          settingsRef.current.sceneMode === 'auto'
+            ? matchedSceneId
+            : settingsRef.current.sceneMode,
         customPalette: null,
         geometryMotif: preset.defaultGeometry,
         bassPulseIntensity: preset.defaultBassPulse,
@@ -779,6 +1091,20 @@ export default function App() {
       songBaseNameRef.current = setup.trackTitle;
       settingsRef.current = nextSettings;
       setSettings(nextSettings);
+      if (assetPackRef.current && assetPackAutoMatchRef.current) {
+        const matched = assetPackRef.current.matchAssetForSong(
+          mainTopicRef.current || setup.trackTitle,
+          activeStyle
+        );
+        const sel: ShivaAssetSelection = {
+          emblemId: matched.emblem.id,
+          backgroundId: matched.background.id,
+          particleId: matched.particle.id,
+        };
+        assetPackSelectionRef.current = sel;
+        setAssetPackSelection(sel);
+        visualizerRef.current?.setAssetPack(assetPackRef.current, sel);
+      }
       void syncAutoVisuals(setup.trackTitle, nextSettings, themeSaltRef.current);
     },
     [syncAutoVisuals]
@@ -802,16 +1128,26 @@ export default function App() {
       e.preventDefault();
       setIsDraggingFile(false);
 
-      const file = e.dataTransfer.files?.[0];
-      if (!file) return;
+      const files = Array.from(e.dataTransfer.files || []);
+      if (files.length === 0) return;
 
-      if (file.type.startsWith('image/')) {
-        handleArtworkUpload(file);
-      } else {
-        void handleAudioUpload(file);
+      const htmlFile = files.find(
+        (f) => /\.(html?)$/i.test(f.name) || f.type === 'text/html'
+      );
+      if (htmlFile) {
+        void handleLoadAssetPackHtml(htmlFile);
+        return;
       }
+
+      const imageFiles = files.filter((f) => f.type.startsWith('image/'));
+      if (imageFiles.length > 0) {
+        void handleAddCustomBackgrounds(imageFiles);
+        return;
+      }
+
+      void handleAudioUpload(files[0]);
     },
-    [handleArtworkUpload, handleAudioUpload]
+    [handleAddCustomBackgrounds, handleAudioUpload, handleLoadAssetPackHtml]
   );
 
   const hasAudio = Boolean(audioFileName) || isDemoMode;
@@ -967,7 +1303,7 @@ export default function App() {
                 <input
                   ref={stickyAudioInputRef}
                   type="file"
-                  accept=".mp3,.wav,.ogg,.mp4,audio/*,video/mp4"
+                  accept=".mp3,.wav,.ogg,.m4a,.aac,.flac,.mp4,.mov,.webm,.mkv,audio/*,video/*"
                   className="hidden"
                   onChange={(e) => {
                     const file = e.target.files?.[0];
@@ -1008,21 +1344,31 @@ export default function App() {
           isOpen={sidebarOpen}
           settings={settings}
           audioFileName={audioFileName}
-          hasSourceVideo={hasSourceVideo}
           isDemoMode={isDemoMode}
-          artworkFileName={artworkFileName}
+          customBgAssets={customBgAssets}
           emblemFileName={emblemFileName}
-          autoArtworkLabel={autoArtworkLabel}
           autoEmblemLabel={autoEmblemLabel}
+          assetPack={assetPack}
+          assetPackName={assetPackName}
+          assetPackSelection={assetPackSelection}
+          assetPackAutoMatch={assetPackAutoMatch}
           isExporting={isExporting}
           resetFileInputSignal={resetFileInputSignal}
           onAudioUpload={handleAudioUpload}
           onPlayDemoBeat={handlePlayDemoBeat}
-          onArtworkUpload={handleArtworkUpload}
-          onClearArtwork={handleClearArtwork}
+          onAddCustomBackgrounds={handleAddCustomBackgrounds}
+          onRemoveCustomBackground={handleRemoveCustomBackground}
+          onClearCustomBackgrounds={handleClearCustomBackgrounds}
           onEmblemUpload={handleEmblemUpload}
           onClearEmblem={handleClearEmblem}
+          onLoadAssetPackHtml={handleLoadAssetPackHtml}
+          onClearAssetPack={handleClearAssetPack}
+          onSelectAssetCombo={handleSelectAssetCombo}
+          onToggleAssetPackAutoMatch={handleToggleAssetPackAutoMatch}
+          onRandomAssetCombo={handleRandomAssetCombo}
           onSelectPreset={handleSelectPreset}
+          onSelectSceneMode={handleSelectSceneMode}
+          onToggleAutoEvolveScenes={handleToggleAutoEvolveScenes}
           onShuffleSongTheme={handleShuffleSongTheme}
           onUpdateSettings={handleUpdateSettings}
           onOpenAiModal={handleOpenAiModal}
@@ -1071,13 +1417,13 @@ export default function App() {
               {!hasAudio && (
                 <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-10 pointer-events-auto flex flex-col items-center gap-2.5 px-5 py-4 rounded-xl bg-[#0A0E18]/90 backdrop-blur-md border border-white/15 shadow-2xl max-w-[92%]">
                   <p className="text-xs text-slate-300 text-center">
-                    Drop or upload your MP4 / Audio — best theme & animation auto-created for instant download
+                    Drop or upload your MP3 / MP4 — extracts audio only &amp; auto-renders custom Shiva visuals
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-3">
                     <input
                       ref={audioInputQuickRef}
                       type="file"
-                      accept=".mp3,.wav,.ogg,.mp4,audio/*,video/mp4"
+                      accept=".mp3,.wav,.ogg,.m4a,.aac,.flac,.mp4,.mov,.webm,.mkv,audio/*,video/*"
                       className="hidden"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
@@ -1142,11 +1488,19 @@ export default function App() {
           resetFileInputSignal={resetFileInputSignal}
           renderedVideo={renderedVideo}
           defaultTitle={settings.trackTitle}
+          sceneMode={settings.sceneMode}
+          resolvedSceneId={settings.resolvedSceneId}
+          autoEvolveScenes={settings.autoEvolveScenes}
+          customBgCount={customBgAssets.length}
           onClose={() => setRightPanelOpen(false)}
           onRenderVideo={handleRenderForYouTube}
           onCancelExport={handleCancelExport}
           onDownloadRendered={handleDownloadExistingVideo}
           onAudioUpload={handleAudioUpload}
+          onAddCustomBackgrounds={handleAddCustomBackgrounds}
+          onSelectSceneMode={handleSelectSceneMode}
+          onToggleAutoEvolveScenes={handleToggleAutoEvolveScenes}
+          onMainTopicChange={handleMainTopicChange}
           onSelectStyle={handleSelectMusicStyle}
           onApplyAiSetup={handleApplyAiSetup}
           onNotify={showBanner}

@@ -21,7 +21,7 @@ export class AudioEngine {
   private masterGain: GainNode | null = null;
   private mediaDest: MediaStreamAudioDestinationNode | null = null;
 
-  private mediaElement: HTMLVideoElement | null = null;
+  private mediaElement: HTMLAudioElement | null = null;
   private mediaSource: MediaElementAudioSourceNode | null = null;
   private objectUrl: string | null = null;
   private currentFile: File | null = null;
@@ -98,20 +98,19 @@ export class AudioEngine {
     return buffer;
   }
 
-  private ensureMediaElement(): HTMLVideoElement {
+  private ensureMediaElement(): HTMLAudioElement {
     const ctx = this.ensureContext();
     if (!this.mediaElement) {
-      const el = document.createElement('video');
-      el.playsInline = true;
+      // Always use an off-DOM <audio> element so uploaded MP4/MOV/WebM/MKV containers
+      // play and analyze only their audio track without ever decoding video frames.
+      const el = document.createElement('audio');
       el.preload = 'auto';
       el.crossOrigin = 'anonymous';
-      el.style.display = 'none';
       el.addEventListener('ended', () => {
         if (this.mode === 'file' && this.onEndedCallback) {
           this.onEndedCallback();
         }
       });
-      document.body.appendChild(el);
       this.mediaElement = el;
 
       if (this.analyser) {
@@ -135,7 +134,7 @@ export class AudioEngine {
     }
   }
 
-  public async loadFile(file: File): Promise<{ duration: number; hasVideo: boolean }> {
+  public async loadFile(file: File): Promise<{ duration: number }> {
     const token = ++this.actionToken;
     await this.resumeContext();
     this.stopDemoNodes();
@@ -145,7 +144,7 @@ export class AudioEngine {
     await this.safePauseMediaElement();
 
     if (token !== this.actionToken) {
-      return { duration: 0, hasVideo: false };
+      return { duration: 0 };
     }
 
     if (this.objectUrl) {
@@ -159,17 +158,20 @@ export class AudioEngine {
     this.cachedAudioBuffer = null;
     this.mode = 'file';
 
-    return new Promise<{ duration: number; hasVideo: boolean }>((resolve, reject) => {
+    return new Promise<{ duration: number }>((resolve, reject) => {
       const onLoaded = () => {
         cleanup();
         resolve({
           duration: Number.isFinite(el.duration) ? el.duration : 0,
-          hasVideo: el.videoWidth > 0 && el.videoHeight > 0,
         });
       };
       const onError = () => {
         cleanup();
-        reject(new Error('Could not decode audio/video file. Please try MP3, WAV, OGG, or MP4.'));
+        reject(
+          new Error(
+            'Could not extract audio track from file. Please try MP3, WAV, OGG, MP4, MOV, WebM, or MKV.'
+          )
+        );
       };
       const cleanup = () => {
         el.removeEventListener('loadedmetadata', onLoaded);
@@ -181,22 +183,6 @@ export class AudioEngine {
       el.src = url;
       el.load();
     });
-  }
-
-  public getVideoElement(): HTMLVideoElement | null {
-    if (
-      this.mode === 'file' &&
-      this.mediaElement &&
-      this.mediaElement.videoWidth > 0 &&
-      this.mediaElement.videoHeight > 0
-    ) {
-      return this.mediaElement;
-    }
-    return null;
-  }
-
-  public getSourceUrl(): string | null {
-    return this.mode === 'file' ? this.objectUrl : null;
   }
 
   public getCurrentFile(): File | null {
@@ -248,7 +234,7 @@ export class AudioEngine {
         if (err instanceof Error && err.message === 'Export cancelled.') {
           throw err;
         }
-        // Fallback: extract audio via a dedicated isolated hidden <video> element & AudioContext
+        // Fallback: extract audio via a dedicated isolated off-DOM <audio> element & AudioContext
         return await this.extractAudioViaIsolatedMediaElement(targetFile, isolatedCtx, signal);
       } finally {
         isolatedCtx.close().catch(() => {});
@@ -279,13 +265,10 @@ export class AudioEngine {
     signal?: AbortSignal
   ): Promise<AudioBuffer> {
     const isolatedUrl = URL.createObjectURL(file);
-    const hiddenEl = document.createElement('video');
+    const hiddenEl = document.createElement('audio');
     hiddenEl.preload = 'auto';
-    hiddenEl.playsInline = true;
     hiddenEl.muted = false;
     hiddenEl.volume = 1;
-    hiddenEl.style.display = 'none';
-    document.body.appendChild(hiddenEl);
 
     try {
       await new Promise<void>((resolve, reject) => {
@@ -358,7 +341,6 @@ export class AudioEngine {
       hiddenEl.pause();
       hiddenEl.removeAttribute('src');
       hiddenEl.load();
-      hiddenEl.remove();
       URL.revokeObjectURL(isolatedUrl);
     }
   }
@@ -836,7 +818,6 @@ export class AudioEngine {
         el.pause();
         el.removeAttribute('src');
         el.load();
-        el.remove();
       }
       if (this.objectUrl) {
         URL.revokeObjectURL(this.objectUrl);
