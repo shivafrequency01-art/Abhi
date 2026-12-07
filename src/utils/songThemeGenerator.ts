@@ -444,6 +444,27 @@ export function buildProSeoUserPrompt(topic: string): string {
 - youtubeTags: 15–20 high-search keywords mixing Hindi/Hinglish and English (plain phrases without #), keeping the comma-separated total strictly under 480 characters.`;
 }
 
+const PRIMARY_GEMINI_MODEL = 'gemini-3.7-flash';
+const FALLBACK_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
+function isModelNotFoundError(err: unknown): boolean {
+  if (!err) return false;
+  if (typeof err === 'string') {
+    return /404|NOT_FOUND|model.*not found|not found for API version|not supported for generateContent/i.test(
+      err
+    );
+  }
+  if (typeof err === 'object') {
+    const obj = err as { status?: unknown; code?: unknown; message?: unknown };
+    if (obj.status === 404 || obj.code === 404) return true;
+    const msg = typeof obj.message === 'string' ? obj.message : String(err);
+    return /404|NOT_FOUND|model.*not found|not found for API version|not supported for generateContent/i.test(
+      msg
+    );
+  }
+  return false;
+}
+
 export async function generateProYouTubeSeo(options: {
   topic: string;
   userApiKey?: string;
@@ -458,8 +479,7 @@ export async function generateProYouTubeSeo(options: {
   if (clientApiKey) {
     try {
       const ai = new GoogleGenAI({ apiKey: clientApiKey });
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
+      const requestBase = {
         contents: buildProSeoUserPrompt(cleanTopic),
         config: {
           systemInstruction: PRO_SEO_SYSTEM_PROMPT,
@@ -513,7 +533,23 @@ export async function generateProYouTubeSeo(options: {
             ],
           },
         },
-      });
+      };
+
+      let response;
+      try {
+        response = await ai.models.generateContent({
+          model: PRIMARY_GEMINI_MODEL,
+          ...requestBase,
+        });
+      } catch (primaryErr) {
+        if (!isModelNotFoundError(primaryErr)) {
+          throw primaryErr;
+        }
+        response = await ai.models.generateContent({
+          model: FALLBACK_GEMINI_MODEL,
+          ...requestBase,
+        });
+      }
 
       const rawText = (response.text ?? '').trim();
       if (!rawText) {

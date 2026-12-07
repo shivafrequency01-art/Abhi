@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Check, Copy, Sparkles, X, Loader2, AlertCircle } from 'lucide-react';
 import { AiSetupResponse } from '../types/studio';
 import { MOOD_PRESETS } from '../presets/moodPresets';
+import { generateProYouTubeSeo } from '../utils/songThemeGenerator';
 
 interface AiSeoModalProps {
   isOpen: boolean;
@@ -37,18 +38,16 @@ export const AiSeoModal: React.FC<AiSeoModalProps> = ({ isOpen, onClose, onApply
     setError(null);
 
     try {
-      const res = await fetch('/api/ai-setup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ theme: trimmed }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Failed to generate AI auto-setup.');
+      let savedKey = '';
+      try {
+        savedKey = localStorage.getItem('shiva_freq_gemini_api_key') || '';
+      } catch {
+        // Ignore storage errors
       }
-
-      const setup = data as AiSetupResponse;
+      const setup = await generateProYouTubeSeo({
+        topic: trimmed,
+        userApiKey: savedKey,
+      });
       setResult(setup);
       onApplySetup(setup);
     } catch (err) {

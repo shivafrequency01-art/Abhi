@@ -41,8 +41,7 @@ async function startServer() {
         },
       });
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
+      const requestBase = {
         contents: `You are a viral YouTube Music SEO strategist & devotional cinematic producer for the channel "SHIVA FREQUENCY".
 Analyze this song topic / title: "${theme}"
 
@@ -120,7 +119,40 @@ Generate viral-ready YouTube Music SEO metadata:
             ],
           },
         },
-      });
+      };
+
+      const isModelNotFoundError = (err: unknown): boolean => {
+        if (!err || typeof err !== 'object') {
+          return (
+            typeof err === 'string' &&
+            /404|NOT_FOUND|model.*not found|not found for API version|not supported for generateContent/i.test(
+              err
+            )
+          );
+        }
+        const obj = err as { status?: unknown; code?: unknown; message?: unknown };
+        if (obj.status === 404 || obj.code === 404) return true;
+        const msg = typeof obj.message === 'string' ? obj.message : String(err);
+        return /404|NOT_FOUND|model.*not found|not found for API version|not supported for generateContent/i.test(
+          msg
+        );
+      };
+
+      let response;
+      try {
+        response = await ai.models.generateContent({
+          model: 'gemini-3.7-flash',
+          ...requestBase,
+        });
+      } catch (primaryErr) {
+        if (!isModelNotFoundError(primaryErr)) {
+          throw primaryErr;
+        }
+        response = await ai.models.generateContent({
+          model: 'gemini-3.5-flash-lite',
+          ...requestBase,
+        });
+      }
 
       const rawText = (response.text ?? '').trim();
       if (!rawText) {
