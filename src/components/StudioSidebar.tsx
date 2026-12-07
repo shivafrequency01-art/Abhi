@@ -21,9 +21,13 @@ import {
   AspectRatioMode,
   ExportQualityMode,
   GeometryMotif,
+  LoadedVaultArtwork,
   MoodPresetId,
+  ShivaArtworkItem,
+  ShivaArtworkStudioEngine,
   ShivaAssetPackEngine,
   ShivaAssetSelection,
+  ShivaVaultStats,
   StudioSettings,
   VisualizerStyle,
 } from '../types/studio';
@@ -41,6 +45,14 @@ interface StudioSidebarProps {
   assetPackName: string | null;
   assetPackSelection: ShivaAssetSelection | null;
   assetPackAutoMatch: boolean;
+  artworkStudio: ShivaArtworkStudioEngine | null;
+  artworkStudioName: string | null;
+  activeArtwork: ShivaArtworkItem | null;
+  artworkAutoMatch: boolean;
+  vaultStats: ShivaVaultStats;
+  activeVaultArtwork: LoadedVaultArtwork | null;
+  vaultAutoPick: boolean;
+  vaultUploadProgress: { processed: number; total: number } | null;
   isExporting: boolean;
   resetFileInputSignal: number;
   onAudioUpload: (file: File) => void;
@@ -50,11 +62,20 @@ interface StudioSidebarProps {
   onClearCustomBackgrounds: () => void;
   onEmblemUpload: (file: File) => void;
   onClearEmblem: () => void;
+  onUploadVaultImages: (files: FileList | File[]) => void;
+  onShuffleVaultArtwork: () => void;
+  onClearArtVault: () => void;
+  onToggleVaultAutoPick: (enabled: boolean) => void;
   onLoadAssetPackHtml: (file: File) => void;
   onClearAssetPack: () => void;
   onSelectAssetCombo: (selection: ShivaAssetSelection) => void;
   onToggleAssetPackAutoMatch: (enabled: boolean) => void;
   onRandomAssetCombo: () => void;
+  onLoadArtworkStudioHtml: (file: File) => void;
+  onClearArtworkStudio: () => void;
+  onSelectArtworkItem: (artwork: ShivaArtworkItem) => void;
+  onToggleArtworkAutoMatch: (enabled: boolean) => void;
+  onPickUniqueArtwork: () => void;
   onSelectPreset: (presetId: MoodPresetId) => void;
   onSelectSceneMode: (mode: DivineSceneMode) => void;
   onToggleAutoEvolveScenes: (enabled: boolean) => void;
@@ -91,6 +112,14 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
     assetPackName,
     assetPackSelection,
     assetPackAutoMatch,
+    artworkStudio,
+    artworkStudioName,
+    activeArtwork,
+    artworkAutoMatch,
+    vaultStats,
+    activeVaultArtwork,
+    vaultAutoPick,
+    vaultUploadProgress,
     isExporting,
     resetFileInputSignal,
     onAudioUpload,
@@ -100,11 +129,20 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
     onClearCustomBackgrounds,
     onEmblemUpload,
     onClearEmblem,
+    onUploadVaultImages,
+    onShuffleVaultArtwork,
+    onClearArtVault,
+    onToggleVaultAutoPick,
     onLoadAssetPackHtml,
     onClearAssetPack,
     onSelectAssetCombo,
     onToggleAssetPackAutoMatch,
     onRandomAssetCombo,
+    onLoadArtworkStudioHtml,
+    onClearArtworkStudio,
+    onSelectArtworkItem,
+    onToggleArtworkAutoMatch,
+    onPickUniqueArtwork,
     onSelectPreset,
     onSelectSceneMode,
     onToggleAutoEvolveScenes,
@@ -115,7 +153,9 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
     const audioInputRef = useRef<HTMLInputElement | null>(null);
     const bgImagesInputRef = useRef<HTMLInputElement | null>(null);
     const emblemInputRef = useRef<HTMLInputElement | null>(null);
+    const vaultInputRef = useRef<HTMLInputElement | null>(null);
     const assetPackInputRef = useRef<HTMLInputElement | null>(null);
+    const artworkStudioInputRef = useRef<HTMLInputElement | null>(null);
 
     useEffect(() => {
       if (audioInputRef.current) {
@@ -314,6 +354,152 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
               )}
             </div>
 
+            {/* Persistent Shiva Art Vault (IndexedDB Bulk Image Library) */}
+            <input
+              ref={vaultInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files && e.target.files.length > 0) {
+                  onUploadVaultImages(e.target.files);
+                }
+                e.target.value = '';
+              }}
+            />
+
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (vaultInputRef.current) {
+                      vaultInputRef.current.value = '';
+                    }
+                    vaultInputRef.current?.click();
+                  }}
+                  className={`flex-1 min-w-0 px-3.5 py-2.5 rounded-lg border text-left flex items-center gap-3 transition-colors cursor-pointer ${
+                    vaultStats.totalCount > 0
+                      ? 'bg-[#FF6B00]/12 hover:bg-[#FF6B00]/18 border-[#FF6B00]/45'
+                      : 'bg-white/[0.05] hover:bg-white/[0.09] border-white/10'
+                  }`}
+                >
+                  <ImageIcon
+                    className={`w-4 h-4 shrink-0 ${
+                      vaultStats.totalCount > 0 ? 'text-[#FF8C38]' : 'text-[#00F0FF]'
+                    }`}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-medium text-white truncate">
+                      Upload Shiva Art Collection
+                    </div>
+                    <div className="text-[11px] text-slate-400 truncate">
+                      {vaultStats.totalCount > 0
+                        ? `Shiva Art Vault: ${vaultStats.totalCount} Total • ${vaultStats.unusedCount} Unused`
+                        : 'Select multiple JPG/PNG/WEBP artworks'}
+                    </div>
+                  </div>
+                </button>
+
+                {vaultStats.totalCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={onClearArtVault}
+                    title="Clear Vault"
+                    aria-label="Clear Vault"
+                    className="p-2.5 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-red-500/15 hover:border-red-500/30 text-slate-400 hover:text-red-300 transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              {vaultUploadProgress && (
+                <div className="p-2.5 rounded-lg bg-[#07090F] border border-[#00F0FF]/30 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-[#00F0FF]">
+                    <span>Saving artworks to IndexedDB...</span>
+                    <span className="font-mono tabular-nums">
+                      {vaultUploadProgress.processed}/{vaultUploadProgress.total}
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#FF6B00] to-[#00F0FF] transition-all duration-150"
+                      style={{
+                        width: `${Math.max(
+                          4,
+                          Math.round(
+                            (vaultUploadProgress.processed /
+                              Math.max(1, vaultUploadProgress.total)) *
+                              100
+                          )
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {vaultStats.totalCount > 0 && (
+                <div className="p-3 rounded-lg bg-[#07090F] border border-[#FF6B00]/30 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[#FF9B4E] truncate">
+                      Shiva Art Vault: {vaultStats.totalCount} Total • {vaultStats.unusedCount} Unused
+                    </span>
+                  </div>
+
+                  {activeVaultArtwork && (
+                    <div className="flex items-center gap-2.5 p-2 rounded-md bg-white/[0.03] border border-white/10">
+                      <img
+                        src={activeVaultArtwork.objectUrl}
+                        alt={activeVaultArtwork.meta.name}
+                        className="w-10 h-10 rounded object-cover shrink-0 border border-white/15 bg-black"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[11px] font-medium text-white truncate">
+                          {activeVaultArtwork.meta.name}
+                        </div>
+                        <div className="text-[10px] text-slate-400 truncate">
+                          {activeVaultArtwork.meta.hasDarkBg ? 'Black-BG Screen' : 'Full Frame'} · Used{' '}
+                          {activeVaultArtwork.meta.usedCount}×
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={onShuffleVaultArtwork}
+                      className="px-2.5 py-1.5 rounded-md border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-medium text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Shuffle className="w-3 h-3 text-[#00F0FF]" />
+                      <span>Shuffle Artwork</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onClearArtVault}
+                      className="px-2.5 py-1.5 rounded-md border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 text-[11px] font-medium text-red-200 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Clear Vault</span>
+                    </button>
+                  </div>
+
+                  <label className="flex items-center justify-between gap-2 text-[11px] text-slate-300 cursor-pointer">
+                    <span>Auto-Pick Next Unused Artwork</span>
+                    <input
+                      type="checkbox"
+                      checked={vaultAutoPick}
+                      onChange={(e) => onToggleVaultAutoPick(e.target.checked)}
+                      className="accent-[#FF6B00] w-3.5 h-3.5 cursor-pointer"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+
             {/* Divine Assets Pack (.html) Loader */}
             <input
               ref={assetPackInputRef}
@@ -481,6 +667,173 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
                 </div>
               )}
             </div>
+
+            {/* Shiva 1,200 Artworks Studio (.html) Loader */}
+            <input
+              ref={artworkStudioInputRef}
+              type="file"
+              accept=".html,.htm,text/html"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) onLoadArtworkStudioHtml(file);
+              }}
+            />
+
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (artworkStudioInputRef.current) {
+                      artworkStudioInputRef.current.value = '';
+                    }
+                    artworkStudioInputRef.current?.click();
+                  }}
+                  className={`flex-1 min-w-0 px-3.5 py-2.5 rounded-lg border text-left flex items-center gap-3 transition-colors cursor-pointer ${
+                    artworkStudio
+                      ? 'bg-amber-500/10 hover:bg-amber-500/16 border-amber-500/35'
+                      : 'bg-white/[0.05] hover:bg-white/[0.09] border-white/10'
+                  }`}
+                >
+                  <Sparkles
+                    className={`w-4 h-4 shrink-0 ${
+                      artworkStudio ? 'text-amber-400' : 'text-[#FF8C38]'
+                    }`}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-medium text-white truncate">
+                      {artworkStudio
+                        ? artworkStudioName || 'shiva-1200-artworks-studio.html'
+                        : 'Load Shiva 1,200 Artworks (.html)'}
+                    </div>
+                    <div className="text-[11px] text-slate-400 truncate">
+                      {artworkStudio
+                        ? `${artworkStudio.totalArtworks.toLocaleString()} artworks · Saved offline · Click to swap`
+                        : 'Upload 1,200 unique Shiva artworks'}
+                    </div>
+                  </div>
+                </button>
+
+                {artworkStudio && (
+                  <button
+                    type="button"
+                    onClick={onClearArtworkStudio}
+                    title="Unload Shiva 1,200 Artworks"
+                    aria-label="Unload Shiva 1,200 Artworks"
+                    className="p-2.5 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-red-500/15 hover:border-red-500/30 text-slate-400 hover:text-red-300 transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              {artworkStudio && activeArtwork && (
+                <div className="p-3 rounded-lg bg-[#07090F] border border-amber-500/25 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-amber-300 truncate">
+                      {activeArtwork.code} · {activeArtwork.title}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onPickUniqueArtwork}
+                      className="px-2 py-1 rounded border border-white/15 bg-white/[0.05] hover:bg-white/[0.1] text-[10px] font-medium text-slate-200 flex items-center gap-1 transition-colors shrink-0 cursor-pointer"
+                    >
+                      <Dices className="w-3 h-3 text-amber-400" />
+                      <span>Next Unique</span>
+                    </button>
+                  </div>
+
+                  <label className="flex items-center justify-between gap-2 text-[11px] text-slate-300 cursor-pointer">
+                    <span>Auto-Pick Unique Per Song</span>
+                    <input
+                      type="checkbox"
+                      checked={artworkAutoMatch}
+                      onChange={(e) => onToggleArtworkAutoMatch(e.target.checked)}
+                      className="accent-amber-400 w-3.5 h-3.5 cursor-pointer"
+                    />
+                  </label>
+
+                  <div className="space-y-2">
+                    <div>
+                      <label
+                        htmlFor="artwork-archetype-select"
+                        className="block text-[10px] text-slate-400 mb-1"
+                      >
+                        Shiva Archetype ({artworkStudio.archetypes.length})
+                      </label>
+                      <select
+                        id="artwork-archetype-select"
+                        value={activeArtwork.archetype.id}
+                        onChange={(e) => {
+                          const targetId = `${e.target.value}__${activeArtwork.halo.id}__${activeArtwork.palette.id}`;
+                          const found = artworkStudio.catalog.find((c) => c.id === targetId);
+                          if (found) onSelectArtworkItem(found);
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-md bg-[#0B101B] border border-white/15 text-[11px] text-white focus:outline-none focus:border-amber-400 cursor-pointer"
+                      >
+                        {artworkStudio.archetypes.map((arch) => (
+                          <option key={arch.id} value={arch.id}>
+                            {arch.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="artwork-halo-select"
+                        className="block text-[10px] text-slate-400 mb-1"
+                      >
+                        Sacred Halo ({artworkStudio.halos.length})
+                      </label>
+                      <select
+                        id="artwork-halo-select"
+                        value={activeArtwork.halo.id}
+                        onChange={(e) => {
+                          const targetId = `${activeArtwork.archetype.id}__${e.target.value}__${activeArtwork.palette.id}`;
+                          const found = artworkStudio.catalog.find((c) => c.id === targetId);
+                          if (found) onSelectArtworkItem(found);
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-md bg-[#0B101B] border border-white/15 text-[11px] text-white focus:outline-none focus:border-amber-400 cursor-pointer"
+                      >
+                        {artworkStudio.halos.map((halo) => (
+                          <option key={halo.id} value={halo.id}>
+                            {halo.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="artwork-palette-select"
+                        className="block text-[10px] text-slate-400 mb-1"
+                      >
+                        Signature Palette ({artworkStudio.palettes.length})
+                      </label>
+                      <select
+                        id="artwork-palette-select"
+                        value={activeArtwork.palette.id}
+                        onChange={(e) => {
+                          const targetId = `${activeArtwork.archetype.id}__${activeArtwork.halo.id}__${e.target.value}`;
+                          const found = artworkStudio.catalog.find((c) => c.id === targetId);
+                          if (found) onSelectArtworkItem(found);
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-md bg-[#0B101B] border border-white/15 text-[11px] text-white focus:outline-none focus:border-amber-400 cursor-pointer"
+                      >
+                        {artworkStudio.palettes.map((pal) => (
+                          <option key={pal.id} value={pal.id}>
+                            {pal.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           </section>
 
           {/* Aspect Ratio */}
@@ -514,8 +867,8 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
             <div className="grid grid-cols-2 gap-2 p-1 rounded-lg bg-[#07090F] border border-white/10">
               {(
                 [
-                  { id: 'fast-hd', label: '720p Fast HD' },
                   { id: 'full-hd', label: '1080p Full HD' },
+                  { id: 'fast-hd', label: '720p Fast HD' },
                 ] as Array<{ id: ExportQualityMode; label: string }>
               ).map((q) => {
                 const active = settings.exportQuality === q.id;
@@ -624,20 +977,20 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
             {settings.customPalette && (
               <div className="p-2.5 rounded-lg bg-white/[0.04] border border-white/10 flex items-center justify-between gap-2">
                 <span className="text-xs text-slate-200 font-medium truncate">
-                  {settings.customPalette.themeLabel}
+                  {settings.customPalette?.themeLabel ?? 'Mahakal Raudra Agni'}
                 </span>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <span
                     className="w-2.5 h-2.5 rounded-full"
-                    style={{ backgroundColor: settings.customPalette.primaryColor }}
+                    style={{ backgroundColor: settings.customPalette?.primaryColor ?? '#FF6B00' }}
                   />
                   <span
                     className="w-2.5 h-2.5 rounded-full"
-                    style={{ backgroundColor: settings.customPalette.secondaryColor }}
+                    style={{ backgroundColor: settings.customPalette?.secondaryColor ?? '#E11D48' }}
                   />
                   <span
                     className="w-2.5 h-2.5 rounded-full"
-                    style={{ backgroundColor: settings.customPalette.accentColor }}
+                    style={{ backgroundColor: settings.customPalette?.accentColor ?? '#FACC15' }}
                   />
                 </div>
               </div>

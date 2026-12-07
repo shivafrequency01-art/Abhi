@@ -14,13 +14,23 @@ import {
   X,
   ChevronDown,
   ChevronRight,
+  Shuffle,
+  MapPin,
 } from 'lucide-react';
 import {
   AiSetupResponse,
   AudioStyleAnalysis,
   DivineSceneId,
   DivineSceneMode,
+  LoadedVaultArtwork,
+  MoodPresetId,
+  ShivaArtworkItem,
+  ShivaArtworkStudioEngine,
+  ShivaAssetPackEngine,
+  ShivaAssetSelection,
   ShivaMusicStyle,
+  ShivaVaultStats,
+  VisualDNA,
 } from '../types/studio';
 import { MOOD_PRESETS } from '../presets/moodPresets';
 import { SHIVA_MUSIC_STYLES } from '../utils/audioStyleDetector';
@@ -46,8 +56,13 @@ import {
   parseAndApplyConnectionCode,
   saveYouTubeCredentials,
   uploadVideoToYouTube,
+  uploadYouTubeThumbnail,
   YouTubePrivacyStatus,
 } from '../utils/youtubeUploader';
+import {
+  generateShivaThumbnail,
+  normalizeCustomThumbnailFile,
+} from '../utils/thumbnailGenerator';
 
 export interface RenderedVideoAsset {
   blob: Blob;
@@ -72,6 +87,15 @@ interface YouTubeStudioPanelProps {
   resolvedSceneId: DivineSceneId;
   autoEvolveScenes: boolean;
   customBgCount: number;
+  presetId: MoodPresetId;
+  assetPack: ShivaAssetPackEngine | null;
+  assetPackSelection: ShivaAssetSelection | null;
+  artworkStudio: ShivaArtworkStudioEngine | null;
+  activeArtwork: ShivaArtworkItem | null;
+  vaultArtwork: LoadedVaultArtwork | null;
+  vaultStats: ShivaVaultStats;
+  firstCustomBgImage: HTMLImageElement | null;
+  visualDna: VisualDNA | null;
   onClose: () => void;
   onRenderVideo: () => void;
   onCancelExport: () => void;
@@ -80,6 +104,8 @@ interface YouTubeStudioPanelProps {
   onAddCustomBackgrounds: (files: FileList | File[]) => void;
   onSelectSceneMode: (mode: DivineSceneMode) => void;
   onToggleAutoEvolveScenes: (enabled: boolean) => void;
+  onShuffleThumbnailDesign: () => void;
+  onShuffleVaultArtwork: () => void;
   onMainTopicChange: (topic: string) => void;
   onSelectStyle: (style: ShivaMusicStyle) => void;
   onApplyAiSetup: (setup: AiSetupResponse) => void;
@@ -87,6 +113,17 @@ interface YouTubeStudioPanelProps {
 }
 
 const GEMINI_API_KEY_STORAGE_KEY = 'shiva_freq_gemini_api_key';
+
+const SACRED_LOCATIONS: Array<{
+  label: string;
+  latitude: number;
+  longitude: number;
+}> = [
+  { label: 'India', latitude: 20.5937, longitude: 78.9629 },
+  { label: 'Kashi, India', latitude: 25.3176, longitude: 82.9739 },
+  { label: 'Ujjain, India', latitude: 23.1765, longitude: 75.7885 },
+  { label: 'Kedarnath, India', latitude: 30.7346, longitude: 79.0669 },
+];
 
 export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
   ({
@@ -106,6 +143,15 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
     resolvedSceneId,
     autoEvolveScenes,
     customBgCount,
+    presetId,
+    assetPack,
+    assetPackSelection,
+    artworkStudio,
+    activeArtwork,
+    vaultArtwork,
+    vaultStats,
+    firstCustomBgImage,
+    visualDna,
     onClose,
     onRenderVideo,
     onCancelExport,
@@ -114,6 +160,8 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
     onAddCustomBackgrounds,
     onSelectSceneMode,
     onToggleAutoEvolveScenes,
+    onShuffleThumbnailDesign,
+    onShuffleVaultArtwork,
     onMainTopicChange,
     onSelectStyle,
     onApplyAiSetup,
@@ -121,6 +169,7 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
   }) => {
     const panelAudioInputRef = useRef<HTMLInputElement | null>(null);
     const panelBgImagesInputRef = useRef<HTMLInputElement | null>(null);
+    const customThumbInputRef = useRef<HTMLInputElement | null>(null);
 
     useEffect(() => {
       if (panelAudioInputRef.current) {
@@ -179,9 +228,17 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
     const [ytTagsText, setYtTagsText] = useState(() => SHIVA_MASTER_TAGS.join(', '));
     const [privacyStatus, setPrivacyStatus] = useState<YouTubePrivacyStatus>('private');
     const [categoryId, setCategoryId] = useState('10');
+    const [videoLocation, setVideoLocation] = useState('India');
+    const [selectedCoords, setSelectedCoords] = useState<{
+      latitude: number;
+      longitude: number;
+    }>({ latitude: 20.5937, longitude: 78.9629 });
 
     const [isUploading, setIsUploading] = useState(false);
     const [uploadProgress, setUploadProgress] = useState(0);
+    const [uploadStage, setUploadStage] = useState<
+      'idle' | 'uploading-video' | 'applying-thumbnail'
+    >('idle');
     const [uploadError, setUploadError] = useState<string | null>(null);
     const [waitingForRenderNotice, setWaitingForRenderNotice] = useState(false);
     const [uploadResult, setUploadResult] = useState<{
@@ -189,8 +246,20 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
       studioUrl: string;
       watchUrl: string;
     } | null>(null);
+    const [thumbnailPublishNote, setThumbnailPublishNote] = useState<{
+      status: 'success' | 'warning';
+      message: string;
+    } | null>(null);
+
+    const [thumbnailPreviewUrl, setThumbnailPreviewUrl] = useState<string | null>(null);
+    const [thumbnailBlob, setThumbnailBlob] = useState<Blob | null>(null);
+    const [thumbnailSizeKb, setThumbnailSizeKb] = useState<number | null>(null);
+    const [isCustomThumbnail, setIsCustomThumbnail] = useState(false);
+    const [thumbnailVariantSeed, setThumbnailVariantSeed] = useState(0);
+    const [thumbnailBusy, setThumbnailBusy] = useState(false);
 
     const seoReqIdRef = useRef(0);
+    const thumbGenSeqRef = useRef(0);
     const debounceTimerRef = useRef<number | null>(null);
     const prevAutoSeoSignalRef = useRef(autoSeoSignal);
     const statusCheckInFlightRef = useRef(false);
@@ -422,11 +491,68 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
       void executeAutoSeo(topicToUse, detectedStyle, true);
     }, [autoSeoSignal, audioFileName, defaultTitle, detectedStyle, executeAutoSeo]);
 
-    if (!isOpen) return null;
-
     const cleanedFileTopic = audioFileName ? cleanSongFilename(audioFileName) : '';
     const effectiveMainTopic =
       themeTopic.trim() || cleanedFileTopic || DEFAULT_MAIN_TOPIC;
+
+    // Auto-regenerate 1280x720 HD YouTube Thumbnail preview (debounced 400ms)
+    useEffect(() => {
+      if (isCustomThumbnail) return;
+
+      const reqId = ++thumbGenSeqRef.current;
+      const timer = window.setTimeout(() => {
+        setThumbnailBusy(true);
+        void generateShivaThumbnail({
+          mainTopic: effectiveMainTopic,
+          detectedStyle,
+          assetSelection: assetPackSelection,
+          assetPack,
+          artworkStudio,
+          activeArtwork,
+          vaultArtwork,
+          customBgImage: firstCustomBgImage,
+          resolvedSceneId,
+          presetId,
+          variantSeed: thumbnailVariantSeed,
+          visualDna,
+        })
+          .then((res) => {
+            if (thumbGenSeqRef.current !== reqId) return;
+            setThumbnailPreviewUrl(res.dataUrl);
+            setThumbnailBlob(res.blob);
+            setThumbnailSizeKb(Math.round(res.blob.size / 1024));
+          })
+          .catch(() => {
+            // Keep prior thumbnail on transient draw errors
+          })
+          .finally(() => {
+            if (thumbGenSeqRef.current === reqId) {
+              setThumbnailBusy(false);
+            }
+          });
+      }, 400);
+
+      return () => {
+        window.clearTimeout(timer);
+      };
+    }, [
+      effectiveMainTopic,
+      detectedStyle,
+      assetPack,
+      assetPackSelection,
+      artworkStudio,
+      activeArtwork,
+      vaultArtwork,
+      firstCustomBgImage,
+      resolvedSceneId,
+      presetId,
+      thumbnailVariantSeed,
+      visualDna,
+      isCustomThumbnail,
+    ]);
+
+    if (!isOpen) return null;
+
     const hasConfiguredClientGeminiKey = Boolean(resolveClientGeminiKey(geminiApiKey));
 
     const scheduleDebouncedSeo = (topic: string, style: ShivaMusicStyle) => {
@@ -578,8 +704,11 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
       }
 
       setIsUploading(true);
+      setUploadStage('uploading-video');
       setUploadProgress(1);
+      setUploadError(null);
       setUploadResult(null);
+      setThumbnailPublishNote(null);
 
       try {
         const tags = ytTagsText
@@ -595,12 +724,62 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
           tags,
           privacyStatus,
           categoryId,
+          locationDescription: videoLocation,
+          location: selectedCoords,
           onProgress: setUploadProgress,
         });
 
         setUploadResult(result);
         setUploadError(null);
-        onNotify('success', 'Video uploaded directly to YouTube.');
+
+        // Automatically generate/apply 1280x720 HD YouTube thumbnail
+        setUploadStage('applying-thumbnail');
+        let thumbBlobToUpload = thumbnailBlob;
+        if (!thumbBlobToUpload) {
+          const generated = await generateShivaThumbnail({
+            mainTopic: effectiveMainTopic,
+            detectedStyle,
+            assetSelection: assetPackSelection,
+            assetPack,
+            artworkStudio,
+            activeArtwork,
+            vaultArtwork,
+            customBgImage: firstCustomBgImage,
+            resolvedSceneId,
+            presetId,
+            variantSeed: thumbnailVariantSeed,
+            visualDna,
+          });
+          thumbBlobToUpload = generated.blob;
+          setThumbnailPreviewUrl(generated.dataUrl);
+          setThumbnailBlob(generated.blob);
+          setThumbnailSizeKb(Math.round(generated.blob.size / 1024));
+        }
+
+        const thumbRes = await uploadYouTubeThumbnail({
+          accessToken: activeToken,
+          videoId: result.videoId,
+          thumbnailBlob: thumbBlobToUpload,
+        });
+
+        if (thumbRes.ok) {
+          setThumbnailPublishNote({
+            status: 'success',
+            message: '✅ Video & Custom Thumbnail Published!',
+          });
+          onNotify('success', '✅ Video & Custom Thumbnail Published!');
+        } else if (thumbRes.forbidden) {
+          const tip =
+            'Video uploaded! Verify phone number once in YouTube Studio to enable auto-thumbnails.';
+          setThumbnailPublishNote({ status: 'warning', message: tip });
+          onNotify('success', tip);
+        } else {
+          setThumbnailPublishNote({
+            status: 'warning',
+            message: thumbRes.message || 'Video uploaded, but auto-thumbnail could not be applied.',
+          });
+          onNotify('success', 'Video uploaded directly to YouTube.');
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'YouTube upload failed.';
         if (msg.toLowerCase().includes('expired')) {
@@ -612,6 +791,33 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
         onNotify('error', msg);
       } finally {
         setIsUploading(false);
+        setUploadStage('idle');
+      }
+    };
+
+    const handleShuffleThumbnail = () => {
+      setIsCustomThumbnail(false);
+      setThumbnailVariantSeed((n) => n + 1);
+      onShuffleThumbnailDesign();
+    };
+
+    const handleUploadCustomThumbnailFile = async (file: File) => {
+      try {
+        setThumbnailBusy(true);
+        const normalized = await normalizeCustomThumbnailFile(file);
+        thumbGenSeqRef.current += 1;
+        setIsCustomThumbnail(true);
+        setThumbnailPreviewUrl(normalized.dataUrl);
+        setThumbnailBlob(normalized.blob);
+        setThumbnailSizeKb(Math.round(normalized.blob.size / 1024));
+        onNotify('success', `Custom thumbnail loaded (${Math.round(normalized.blob.size / 1024)} KB JPEG)`);
+      } catch (err) {
+        onNotify(
+          'error',
+          err instanceof Error ? err.message : 'Failed to process custom thumbnail image.'
+        );
+      } finally {
+        setThumbnailBusy(false);
       }
     };
 
@@ -1263,10 +1469,173 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
               </div>
             </div>
 
+            {/* Video Location (Defaults to India + Sacred Presets) */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="yt-location-input"
+                  className="flex items-center gap-1.5 text-[11px] text-slate-400"
+                >
+                  <MapPin className="w-3 h-3 text-[#FF8C38]" />
+                  <span>Video Location</span>
+                </label>
+                <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                  {selectedCoords.latitude.toFixed(4)}, {selectedCoords.longitude.toFixed(4)}
+                </span>
+              </div>
+              <input
+                id="yt-location-input"
+                type="text"
+                value={videoLocation}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setVideoLocation(val);
+                  const matched = SACRED_LOCATIONS.find(
+                    (loc) => loc.label.toLowerCase() === val.trim().toLowerCase()
+                  );
+                  if (matched) {
+                    setSelectedCoords({
+                      latitude: matched.latitude,
+                      longitude: matched.longitude,
+                    });
+                  }
+                }}
+                placeholder="India"
+                className="w-full px-3 py-2 rounded-lg bg-[#07090F] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00F0FF]"
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {SACRED_LOCATIONS.map((loc) => {
+                  const active =
+                    videoLocation.trim().toLowerCase() === loc.label.toLowerCase() &&
+                    selectedCoords.latitude === loc.latitude &&
+                    selectedCoords.longitude === loc.longitude;
+                  return (
+                    <button
+                      key={loc.label}
+                      type="button"
+                      onClick={() => {
+                        setVideoLocation(loc.label);
+                        setSelectedCoords({
+                          latitude: loc.latitude,
+                          longitude: loc.longitude,
+                        });
+                      }}
+                      className={`px-2 py-0.5 rounded-full border text-[10px] font-medium transition-colors cursor-pointer ${
+                        active
+                          ? 'border-[#FF6B00]/65 bg-[#FF6B00]/20 text-[#FF9B4E]'
+                          : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.08] text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {loc.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* YouTube Thumbnail (Auto-Generated 1280x720) */}
+            <div className="p-3 rounded-lg bg-[#07090F] border border-white/10 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-slate-200 truncate">
+                  YouTube Thumbnail (Auto-Generated 1280×720)
+                </span>
+                {thumbnailSizeKb !== null && (
+                  <span className="font-mono text-[10px] text-[#00F0FF] tabular-nums shrink-0">
+                    {isCustomThumbnail ? 'Custom · ' : ''}
+                    {thumbnailSizeKb} KB
+                  </span>
+                )}
+              </div>
+
+              <div className="relative aspect-video w-full rounded-md overflow-hidden border border-white/15 bg-[#05070C]">
+                {thumbnailPreviewUrl ? (
+                  <img
+                    src={thumbnailPreviewUrl}
+                    alt="Auto-generated 1280x720 YouTube thumbnail preview"
+                    className="w-full h-full object-cover block"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-[11px] text-slate-500">
+                    Generating 1280×720 preview...
+                  </div>
+                )}
+                {thumbnailBusy && (
+                  <div className="absolute inset-0 bg-[#05070C]/45 backdrop-blur-[1px] flex items-center justify-center">
+                    <Loader2 className="w-4 h-4 animate-spin text-[#00F0FF]" />
+                  </div>
+                )}
+              </div>
+
+              <input
+                ref={customThumbInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) void handleUploadCustomThumbnailFile(file);
+                }}
+              />
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {vaultStats.totalCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsCustomThumbnail(false);
+                      onShuffleVaultArtwork();
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-md bg-[#FF6B00]/16 hover:bg-[#FF6B00]/26 border border-[#FF6B00]/45 text-[11px] font-semibold text-[#FFB275] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Shuffle className="w-3 h-3 text-[#FF8C38] shrink-0" />
+                    <span>
+                      Shuffle Artwork ({vaultStats.unusedCount} Unused / {vaultStats.totalCount})
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleShuffleThumbnail}
+                  className="flex-1 min-w-[110px] px-2.5 py-1.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[11px] font-medium text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Shuffle className="w-3 h-3 text-[#FF8C38] shrink-0" />
+                  <span>Shuffle Design</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (customThumbInputRef.current) {
+                      customThumbInputRef.current.value = '';
+                    }
+                    customThumbInputRef.current?.click();
+                  }}
+                  className="flex-1 min-w-[120px] px-2.5 py-1.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[11px] font-medium text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <ImageIcon className="w-3 h-3 text-[#00F0FF] shrink-0" />
+                  <span>Upload Custom Image</span>
+                </button>
+                {isCustomThumbnail && (
+                  <button
+                    type="button"
+                    onClick={() => setIsCustomThumbnail(false)}
+                    className="w-full px-2.5 py-1 rounded-md border border-[#00F0FF]/35 bg-[#00F0FF]/10 hover:bg-[#00F0FF]/18 text-[10px] font-medium text-[#00F0FF] flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Reset to Auto</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
             {isUploading && (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-300">Uploading to YouTube</span>
+                  <span className="text-slate-300">
+                    {uploadStage === 'applying-thumbnail'
+                      ? 'Applying Auto-Thumbnail...'
+                      : 'Uploading Video...'}
+                  </span>
                   <span className="font-mono text-[#00F0FF] tabular-nums">{uploadProgress}%</span>
                 </div>
                 <div className="h-2 rounded-full bg-white/10 overflow-hidden">
@@ -1291,7 +1660,11 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
               {isUploading ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span className="font-mono tabular-nums">Uploading {uploadProgress}%</span>
+                  <span className="font-mono tabular-nums">
+                    {uploadStage === 'applying-thumbnail'
+                      ? 'Applying Auto-Thumbnail...'
+                      : `Uploading Video... ${uploadProgress}%`}
+                  </span>
                 </>
               ) : (
                 <>
@@ -1327,8 +1700,17 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
               <div className="p-3.5 rounded-lg bg-emerald-950/60 border border-emerald-500/40 space-y-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-emerald-200">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Published to YouTube</span>
+                  <span>
+                    {thumbnailPublishNote?.status === 'success'
+                      ? thumbnailPublishNote.message
+                      : 'Published to YouTube'}
+                  </span>
                 </div>
+                {thumbnailPublishNote?.status === 'warning' && (
+                  <p className="text-[11px] text-amber-200/95 bg-amber-950/45 border border-amber-500/35 rounded-md px-2.5 py-1.5 leading-relaxed">
+                    {thumbnailPublishNote.message}
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center gap-3 text-xs">
                   <a
                     href={uploadResult.studioUrl}

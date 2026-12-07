@@ -261,6 +261,8 @@ export async function uploadVideoToYouTube(options: {
   tags: string[];
   privacyStatus: YouTubePrivacyStatus;
   categoryId: string;
+  locationDescription?: string;
+  location?: { latitude: number; longitude: number };
   onProgress: (percent: number) => void;
 }): Promise<{ videoId: string; studioUrl: string; watchUrl: string }> {
   const {
@@ -271,6 +273,8 @@ export async function uploadVideoToYouTube(options: {
     tags,
     privacyStatus,
     categoryId,
+    locationDescription,
+    location,
     onProgress,
   } = options;
 
@@ -287,11 +291,22 @@ export async function uploadVideoToYouTube(options: {
     .map((t) => t.trim())
     .filter(Boolean)
     .slice(0, 25);
+  const cleanLocationDescription = (locationDescription || 'India').trim() || 'India';
+  const resolvedCoords = {
+    latitude:
+      typeof location?.latitude === 'number' && Number.isFinite(location.latitude)
+        ? location.latitude
+        : 20.5937,
+    longitude:
+      typeof location?.longitude === 'number' && Number.isFinite(location.longitude)
+        ? location.longitude
+        : 78.9629,
+  };
 
   let initRes: Response;
   try {
     initRes = await fetch(
-      'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
+      'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status,recordingDetails',
       {
         method: 'POST',
         headers: {
@@ -306,10 +321,15 @@ export async function uploadVideoToYouTube(options: {
             description: description.trim(),
             tags: cleanTags,
             categoryId: categoryId || '10',
+            defaultAudioLanguage: 'hi',
           },
           status: {
             privacyStatus,
             selfDeclaredMadeForKids: false,
+          },
+          recordingDetails: {
+            locationDescription: cleanLocationDescription,
+            location: resolvedCoords,
           },
         }),
       }
@@ -412,3 +432,70 @@ export async function uploadVideoToYouTube(options: {
     }
   );
 }
+
+export async function uploadYouTubeThumbnail(options: {
+  accessToken: string;
+  videoId: string;
+  thumbnailBlob: Blob;
+}): Promise<{ ok: boolean; forbidden?: boolean; message?: string }> {
+  const { accessToken, videoId, thumbnailBlob } = options;
+
+  if (!accessToken || !videoId || !thumbnailBlob || thumbnailBlob.size === 0) {
+    return {
+      ok: false,
+      message: 'Missing credentials, video ID, or thumbnail image.',
+    };
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(
+      `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(
+        videoId
+      )}&uploadType=media`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'image/jpeg',
+        },
+        body: thumbnailBlob,
+      }
+    );
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? `Thumbnail upload network error: ${err.message}`
+          : 'Thumbnail upload failed due to a network error.',
+    };
+  }
+
+  if (res.ok) {
+    return { ok: true };
+  }
+
+  let apiMsg = '';
+  try {
+    const errJson = await res.json();
+    apiMsg = String(errJson?.error?.message || '');
+  } catch {
+    // Ignore parse error
+  }
+
+  if (res.status === 403) {
+    return {
+      ok: false,
+      forbidden: true,
+      message:
+        'Video uploaded! Verify phone number once in YouTube Studio to enable auto-thumbnails.',
+    };
+  }
+
+  return {
+    ok: false,
+    message: apiMsg || `Thumbnail upload failed (${res.status}).`,
+  };
+}
+

@@ -1,0 +1,844 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SHIVA FREQUENCY — 1,200 Divine Artworks Collection</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #06070d;
+      color: #f3f4f6;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      min-height: 100vh;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .container {
+      width: 100%;
+      max-width: 860px;
+    }
+    .header {
+      text-align: center;
+      margin-bottom: 16px;
+    }
+    .pill {
+      display: inline-block;
+      background: rgba(245, 158, 11, 0.14);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fbbf24;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      padding: 4px 12px;
+      border-radius: 999px;
+      text-transform: uppercase;
+      margin-bottom: 6px;
+    }
+    h1 {
+      font-size: 22px;
+      font-weight: 800;
+      background: linear-gradient(90deg, #fbbf24, #f97316, #38bdf8);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 4px;
+    }
+    .sub {
+      font-size: 13px;
+      color: #9ca3af;
+    }
+    .stage-card {
+      background: #0d101d;
+      border: 1px solid #1e243d;
+      border-radius: 16px;
+      overflow: hidden;
+      margin-bottom: 16px;
+      box-shadow: 0 18px 45px rgba(0,0,0,0.65);
+    }
+    .canvas-wrap {
+      position: relative;
+      background: #030408;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    canvas#mainStage {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      display: block;
+    }
+    .stage-meta {
+      padding: 12px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      border-top: 1px solid #1e243d;
+      background: #0a0d18;
+    }
+    .art-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: #f9fafb;
+    }
+    .art-sub {
+      font-size: 12px;
+      color: #9ca3af;
+    }
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    button, select, input {
+      background: #161b30;
+      color: #f9fafb;
+      border: 1px solid #2b3459;
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.gold {
+      background: linear-gradient(135deg, #d97706, #ea580c);
+      border: none;
+      color: #fff;
+    }
+    button.cyan {
+      background: linear-gradient(135deg, #0284c7, #2563eb);
+      border: none;
+      color: #fff;
+    }
+    .toolbar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+      gap: 10px;
+    }
+    .thumb-card {
+      background: #0d101d;
+      border: 1px solid #1e243d;
+      border-radius: 12px;
+      overflow: hidden;
+      cursor: pointer;
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .thumb-card:hover, .thumb-card.active {
+      border-color: #f59e0b;
+      transform: translateY(-2px);
+    }
+    .thumb-card canvas {
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      display: block;
+      background: #04050a;
+    }
+    .thumb-label {
+      padding: 6px 8px;
+      font-size: 11px;
+      color: #d1d5db;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pager {
+      margin-top: 14px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 12px;
+      font-size: 12px;
+      color: #9ca3af;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="pill">SHIVA FREQUENCY • VECTOR &amp; SILHOUETTE VAULT</div>
+      <h1>🔱 1,200 Divine Shiva Artworks Studio</h1>
+      <p class="sub">
+        25 Sacred Shiva Archetypes × 12 Divine Aura Halos × 4 Signature Palettes = <strong>1,200 Unique Artworks</strong> (Ultra-lightweight single HTML file for your app).
+      </p>
+    </div>
+
+    <div class="stage-card">
+      <div class="canvas-wrap">
+        <canvas id="mainStage" width="1280" height="720"></canvas>
+      </div>
+      <div class="stage-meta">
+        <div>
+          <div class="art-title" id="activeTitle">#0001 • Meditating Golden Silhouette Shiva</div>
+          <div class="art-sub" id="activeSub">Imperial Gold &amp; Pitch Black • Sacred Moon &amp; Trishul</div>
+        </div>
+        <div class="btn-row">
+          <button class="gold" id="shuffleBtn" type="button">⚡ Shuffle Artwork</button>
+          <button class="cyan" id="downloadPngBtn" type="button">⬇ Save PNG</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <input id="searchInput" type="text" placeholder="Search (Mahakal, Gold, Cyan, Tandav...)" />
+      <select id="archetypeFilter"><option value="all">All 25 Shiva Archetypes</option></select>
+      <select id="paletteFilter"><option value="all">All 4 Color Palettes</option></select>
+      <select id="haloFilter"><option value="all">All 12 Sacred Halos</option></select>
+    </div>
+
+    <div class="grid" id="galleryGrid"></div>
+
+    <div class="pager">
+      <button id="prevPage" type="button">◀ Prev</button>
+      <span id="pageInfo">Page 1 of 50 (1,200 Artworks)</span>
+      <button id="nextPage" type="button">Next ▶</button>
+    </div>
+  </div>
+
+  <script id="shiva-1200-artworks-engine">
+    (function (global) {
+      "use strict";
+
+      const PALETTES = [
+        {
+          id: "imperial-gold",
+          name: "Imperial Gold & Pitch Black",
+          bgInner: "#1e1204",
+          bgOuter: "#030305",
+          primary: "#fbbf24",
+          secondary: "#f59e0b",
+          accent: "#ff5500",
+          skin: "#120c05",
+          glow: "rgba(251, 191, 36, 0.55)"
+        },
+        {
+          id: "neelakantha-cyan",
+          name: "Neelakantha Cyan & Midnight",
+          bgInner: "#061d2e",
+          bgOuter: "#02040a",
+          primary: "#38bdf8",
+          secondary: "#0284c7",
+          accent: "#e0f2fe",
+          skin: "#0ea5e9",
+          glow: "rgba(56, 189, 248, 0.55)"
+        },
+        {
+          id: "rudra-agni",
+          name: "Rudra Agni Crimson & Obsidian",
+          bgInner: "#260609",
+          bgOuter: "#040204",
+          primary: "#fb7185",
+          secondary: "#e11d48",
+          accent: "#facc15",
+          skin: "#1c070b",
+          glow: "rgba(244, 63, 94, 0.55)"
+        },
+        {
+          id: "cosmic-violet",
+          name: "Cosmic Violet & Astral Gold",
+          bgInner: "#190933",
+          bgOuter: "#04020a",
+          primary: "#c084fc",
+          secondary: "#7e22ce",
+          accent: "#fde047",
+          skin: "#150a29",
+          glow: "rgba(192, 132, 252, 0.55)"
+        }
+      ];
+
+      const ARCHETYPES = [
+        { id: "meditating-silhouette", name: "Meditating Golden Silhouette Shiva", style: "silhouette-yogi", tags: ["meditation", "dhyan", "adiyogi", "432hz", "calm"] },
+        { id: "neelakantha-emblem", name: "Neelakantha Vector Mascot Emblem", style: "vector-bust", tags: ["neelakantha", "mahadev", "rap", "hip-hop", "blue"] },
+        { id: "chandrashekhar-lotus", name: "Chandrashekhar Moon & Lotus Bust", style: "lotus-bust", tags: ["chandra", "moon", "lotus", "somnath", "bhakti"] },
+        { id: "gangadhara-profile", name: "Gangadhara Side-Profile Sun Halo", style: "side-profile", tags: ["ganga", "kashi", "profile", "flow", "classical"] },
+        { id: "raudra-third-eye", name: "Raudra Neon Third-Eye & Trishul", style: "dark-trinetra", tags: ["mahakal", "raudra", "rudra", "trap", "bass"] },
+        { id: "mahakal-bhasma", name: "Mahakal Ujjain Bhasma Rudra", style: "vector-bust", tags: ["mahakal", "ujjain", "bhasma", "aarti", "heavy"] },
+        { id: "nataraja-tandav", name: "Nataraja Cosmic Tandav Fire Ring", style: "nataraja-ring", tags: ["nataraja", "tandav", "dance", "orchestral"] },
+        { id: "adiyogi-kailash", name: "Adiyogi & Mount Kailash Peak", style: "silhouette-yogi", tags: ["adiyogi", "kailash", "himalaya", "yoga"] },
+        { id: "jyotirlinga-pillar", name: "Radiant Jyotirlinga Sanctum", style: "shivling-crest", tags: ["jyotirlinga", "shivling", "kedarnath", "temple"] },
+        { id: "trishul-damru-crest", name: "Vajra Trishul & Cosmic Damru", style: "trishul-crest", tags: ["trishul", "damru", "nada", "beat", "drum"] },
+        { id: "ardhanarishvara-balance", name: "Shiva-Shakti Cosmic Symmetry", style: "lotus-bust", tags: ["shakti", "parvati", "balance", "cosmic"] },
+        { id: "kalabhairava-chakra", name: "Kalabhairava Time Vortex", style: "dark-trinetra", tags: ["bhairav", "kalabhairava", "time", "dark"] },
+        { id: "panchamukhi-rudra", name: "Panchamukhi Five-Ray Rudra", style: "vector-bust", tags: ["panchamukhi", "rudra", "power", "fierce"] },
+        { id: "somnath-ocean-moon", name: "Somnath Crescent Moon & Waves", style: "side-profile", tags: ["somnath", "ocean", "moon", "peace"] },
+        { id: "kedarnath-spire", name: "Kedarnath Himalayan Temple Aura", style: "shivling-crest", tags: ["kedarnath", "mountain", "snow", "sacred"] },
+        { id: "kashi-vishwanath", name: "Kashi Vishwanath Golden Sanctum", style: "shivling-crest", tags: ["kashi", "vishwanath", "varanasi", "ganga"] },
+        { id: "vasuki-kundalini", name: "Vasuki Serpent Kundalini Awakening", style: "silhouette-yogi", tags: ["vasuki", "kundalini", "serpent", "chakra"] },
+        { id: "nada-brahma-om", name: "Pranava Om (ॐ) Nada Brahma", style: "om-mandala", tags: ["om", "pranava", "mantra", "psy", "trance"] },
+        { id: "mahamrityunjaya-lotus", name: "Mahamrityunjaya 16-Petal Lotus", style: "om-mandala", tags: ["mrityunjaya", "healing", "lotus", "mantra"] },
+        { id: "rudraksha-108-halo", name: "108 Rudraksha Mala Sacred Crest", style: "lotus-bust", tags: ["rudraksha", "mala", "jap", "devotion"] },
+        { id: "surya-eclipse-shiva", name: "Surya-Shiva Solar Eclipse Corona", style: "dark-trinetra", tags: ["eclipse", "surya", "corona", "bass"] },
+        { id: "amarnath-ice-lingam", name: "Amarnath Crystalline Ice Lingam", style: "shivling-crest", tags: ["amarnath", "ice", "cave", "himalaya"] },
+        { id: "pralaya-tandav-wave", name: "Pralaya Rudra Tandav Shockwave", style: "trishul-crest", tags: ["pralaya", "tandav", "bass", "drop"] },
+        { id: "tapovan-dhyan-yogi", name: "Tapovan Forest Meditating Yogi", style: "silhouette-yogi", tags: ["tapovan", "forest", "dhyan", "meditation"] },
+        { id: "para-shiva-yantra", name: "Para-Shiva Sri Yantra Infinity", style: "om-mandala", tags: ["yantra", "psy-trance", "infinity", "cosmos"] }
+      ];
+
+      const HALOS = [
+        { id: "full-moon", name: "Sacred Full Moon Disc", kind: "moon" },
+        { id: "sunburst-rays", name: "36-Ray Golden Sunburst", kind: "sunburst" },
+        { id: "fire-ring", name: "Prabhamandala Ring of Fire", kind: "firering" },
+        { id: "lotus-mandala", name: "12-Petal Sacred Lotus Halo", kind: "lotus" },
+        { id: "sri-yantra", name: "Interlocking Sri Yantra Triangles", kind: "yantra" },
+        { id: "rudraksha-beads", name: "108 Rudraksha Bead Circle", kind: "beads" },
+        { id: "frequency-rings", name: "432Hz Sonic Frequency Ripples", kind: "ripples" },
+        { id: "crescent-aurora", name: "Twin Crescent & Star Aura", kind: "crescent" },
+        { id: "lightning-crown", name: "Vajra Electric Arc Halo", kind: "lightning" },
+        { id: "kailash-peaks", name: "Himalayan Kailash Horizon", kind: "mountains" },
+        { id: "starfield-nebula", name: "Deep Space Nakshatra Ring", kind: "stars" },
+        { id: "minimal-vignette", name: "Pure Pitch-Black Spotlight", kind: "minimal" }
+      ];
+
+      // Build deterministic catalog of 25 * 12 * 4 = 1,200 artworks
+      const CATALOG = [];
+      let idx = 0;
+      for (let a = 0; a < ARCHETYPES.length; a++) {
+        for (let h = 0; h < HALOS.length; h++) {
+          for (let p = 0; p < PALETTES.length; p++) {
+            idx++;
+            CATALOG.push({
+              index: idx - 1,
+              code: `#${String(idx).padStart(4, "0")}`,
+              id: `${ARCHETYPES[a].id}__${HALOS[h].id}__${PALETTES[p].id}`,
+              title: `${ARCHETYPES[a].name}`,
+              subtitle: `${PALETTES[p].name} • ${HALOS[h].name}`,
+              archetype: ARCHETYPES[a],
+              halo: HALOS[h],
+              palette: PALETTES[p]
+            });
+          }
+        }
+      }
+
+      function drawHalo(ctx, cx, cy, r, halo, pal, bass, time) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        const pulse = 1 + bass * 0.08;
+        ctx.strokeStyle = pal.primary;
+        ctx.fillStyle = pal.primary;
+        ctx.shadowColor = pal.primary;
+        ctx.shadowBlur = 18 + bass * 18;
+
+        if (halo.kind === "moon") {
+          ctx.globalAlpha = 0.22 + bass * 0.1;
+          ctx.beginPath();
+          ctx.arc(0, -r * 0.06, r * 0.78 * pulse, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 0.85;
+          ctx.lineWidth = 3;
+          ctx.stroke();
+        } else if (halo.kind === "sunburst") {
+          ctx.rotate(time * 0.12);
+          const rays = 32;
+          for (let i = 0; i < rays; i++) {
+            ctx.rotate((Math.PI * 2) / rays);
+            ctx.globalAlpha = i % 2 === 0 ? 0.55 : 0.22;
+            ctx.beginPath();
+            ctx.moveTo(0, -r * 0.45);
+            ctx.lineTo(0, -r * (0.88 + (i % 2) * 0.12) * pulse);
+            ctx.lineWidth = i % 2 === 0 ? 3 : 1.5;
+            ctx.stroke();
+          }
+        } else if (halo.kind === "firering" || halo.kind === "ripples") {
+          for (let ring = 0; ring < 3; ring++) {
+            ctx.globalAlpha = 0.65 - ring * 0.18;
+            ctx.lineWidth = 3.5 - ring * 0.8;
+            ctx.beginPath();
+            ctx.arc(0, 0, r * (0.72 + ring * 0.12) * pulse, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        } else if (halo.kind === "lotus") {
+          ctx.rotate(time * 0.08);
+          const petals = 12;
+          ctx.globalAlpha = 0.48;
+          ctx.lineWidth = 2;
+          for (let i = 0; i < petals; i++) {
+            ctx.rotate((Math.PI * 2) / petals);
+            ctx.beginPath();
+            ctx.ellipse(0, -r * 0.68 * pulse, r * 0.12, r * 0.26, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        } else if (halo.kind === "yantra") {
+          ctx.globalAlpha = 0.55;
+          ctx.lineWidth = 2;
+          for (let t = 0; t < 3; t++) {
+            const tr = r * (0.85 - t * 0.14) * pulse;
+            const dir = t % 2 === 0 ? 1 : -1;
+            ctx.beginPath();
+            ctx.moveTo(0, -tr * dir);
+            ctx.lineTo(tr * 0.86, tr * 0.5 * dir);
+            ctx.lineTo(-tr * 0.86, tr * 0.5 * dir);
+            ctx.closePath();
+            ctx.stroke();
+          }
+        } else if (halo.kind === "beads") {
+          const beads = 36;
+          ctx.globalAlpha = 0.75;
+          for (let i = 0; i < beads; i++) {
+            const ang = (i / beads) * Math.PI * 2 + time * 0.1;
+            ctx.beginPath();
+            ctx.arc(Math.cos(ang) * r * 0.84 * pulse, Math.sin(ang) * r * 0.84 * pulse, 4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (halo.kind === "mountains") {
+          ctx.globalAlpha = 0.35;
+          ctx.beginPath();
+          ctx.moveTo(-r * 1.4, r * 0.75);
+          ctx.lineTo(-r * 0.55, -r * 0.15);
+          ctx.lineTo(0, -r * 0.55 * pulse);
+          ctx.lineTo(r * 0.55, -r * 0.12);
+          ctx.lineTo(r * 1.4, r * 0.75);
+          ctx.closePath();
+          ctx.stroke();
+        } else {
+          ctx.globalAlpha = 0.4;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(0, 0, r * 0.82 * pulse, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      function drawTrishul(ctx, x, y, h, color) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = Math.max(2.5, h * 0.022);
+        ctx.lineCap = "round";
+
+        // Main vertical shaft
+        ctx.beginPath();
+        ctx.moveTo(0, -h * 0.52);
+        ctx.lineTo(0, h * 0.52);
+        ctx.stroke();
+
+        // Central spearhead
+        ctx.beginPath();
+        ctx.moveTo(0, -h * 0.58);
+        ctx.lineTo(-h * 0.04, -h * 0.42);
+        ctx.lineTo(h * 0.04, -h * 0.42);
+        ctx.closePath();
+        ctx.fill();
+
+        // Outer curved prongs
+        ctx.beginPath();
+        ctx.moveTo(-h * 0.16, -h * 0.44);
+        ctx.quadraticCurveTo(-h * 0.18, -h * 0.16, 0, -h * 0.16);
+        ctx.quadraticCurveTo(h * 0.18, -h * 0.16, h * 0.16, -h * 0.44);
+        ctx.stroke();
+
+        // Damru knot
+        ctx.beginPath();
+        ctx.moveTo(-h * 0.09, -h * 0.04);
+        ctx.lineTo(h * 0.09, h * 0.06);
+        ctx.lineTo(-h * 0.09, h * 0.06);
+        ctx.lineTo(h * 0.09, -h * 0.04);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawCrescentMoon(ctx, x, y, r, color) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0.2 * Math.PI, 1.45 * Math.PI);
+        ctx.quadraticCurveTo(-r * 0.15, r * 0.15, Math.cos(0.2 * Math.PI) * r, Math.sin(0.2 * Math.PI) * r);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawTripundraAndEye(ctx, cx, cy, scale, pal, bass) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.fillStyle = "#ffffff";
+        for (let i = -1; i <= 1; i++) {
+          ctx.beginPath();
+          ctx.roundRect(-scale * 0.22, i * scale * 0.08 - 2, scale * 0.44, 4, 2);
+          ctx.fill();
+        }
+        // Glowing vertical third eye
+        ctx.fillStyle = pal.accent;
+        ctx.shadowColor = pal.accent;
+        ctx.shadowBlur = 14 + bass * 16;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, scale * 0.045, scale * 0.11 * (1 + bass * 0.25), 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawArchetypeFigure(ctx, cx, cy, size, item, bass, time) {
+        const pal = item.palette;
+        const style = item.archetype.style;
+        const s = size * (1 + bass * 0.05);
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.shadowColor = pal.primary;
+        ctx.shadowBlur = 22 + bass * 18;
+
+        if (style === "silhouette-yogi") {
+          // Meditating Lord Shiva golden/neon outline silhouette (Image 1 style)
+          drawTrishul(ctx, -s * 0.56, -s * 0.05, s * 0.95, pal.primary);
+          drawCrescentMoon(ctx, -s * 0.06, -s * 0.78, s * 0.11, pal.primary);
+
+          ctx.fillStyle = "#05060b";
+          ctx.strokeStyle = pal.primary;
+          ctx.lineWidth = 3.2;
+
+          // Jatta hair bun
+          ctx.beginPath();
+          ctx.arc(0, -s * 0.56, s * 0.09, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Head & shoulders silhouette
+          ctx.beginPath();
+          ctx.arc(0, -s * 0.38, s * 0.14, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Torso & meditative crossed legs
+          ctx.beginPath();
+          ctx.moveTo(-s * 0.14, -s * 0.22);
+          ctx.quadraticCurveTo(-s * 0.34, -s * 0.14, -s * 0.46, s * 0.26);
+          ctx.quadraticCurveTo(-s * 0.62, s * 0.42, -s * 0.22, s * 0.48);
+          ctx.quadraticCurveTo(0, s * 0.54, s * 0.22, s * 0.48);
+          ctx.quadraticCurveTo(s * 0.62, s * 0.42, s * 0.46, s * 0.26);
+          ctx.quadraticCurveTo(s * 0.34, -s * 0.14, s * 0.14, -s * 0.22);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Lotus base infinity flourish
+          ctx.beginPath();
+          ctx.moveTo(-s * 0.52, s * 0.48);
+          ctx.quadraticCurveTo(0, s * 0.68, s * 0.52, s * 0.48);
+          ctx.stroke();
+
+          drawTripundraAndEye(ctx, 0, -s * 0.39, s * 0.45, pal, bass);
+        } else if (style === "vector-bust" || style === "lotus-bust") {
+          // Bold Vector Mascot Shiva Portrait (Images 2 & 3 style)
+          if (style === "vector-bust") {
+            drawTrishul(ctx, -s * 0.54, -s * 0.02, s * 0.92, pal.primary);
+          }
+          drawCrescentMoon(ctx, s * 0.24, -s * 0.58, s * 0.13, pal.primary);
+
+          // Flowing hair locks
+          ctx.fillStyle = "#080b14";
+          ctx.strokeStyle = pal.primary;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(-s * 0.36, s * 0.32);
+          ctx.quadraticCurveTo(-s * 0.42, -s * 0.48, 0, -s * 0.64);
+          ctx.quadraticCurveTo(s * 0.42, -s * 0.48, s * 0.36, s * 0.32);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Top Jatta crown
+          ctx.fillStyle = pal.secondary;
+          ctx.beginPath();
+          ctx.ellipse(0, -s * 0.62, s * 0.13, s * 0.11, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Divine face
+          ctx.fillStyle = pal.skin;
+          ctx.beginPath();
+          ctx.moveTo(-s * 0.2, -s * 0.36);
+          ctx.lineTo(s * 0.2, -s * 0.36);
+          ctx.quadraticCurveTo(s * 0.22, -s * 0.04, 0, s * 0.08);
+          ctx.quadraticCurveTo(-s * 0.22, -s * 0.04, -s * 0.2, -s * 0.36);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Serene closed eyes & nose line
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(-s * 0.13, -s * 0.21);
+          ctx.quadraticCurveTo(-s * 0.08, -s * 0.18, -s * 0.04, -s * 0.21);
+          ctx.moveTo(s * 0.04, -s * 0.21);
+          ctx.quadraticCurveTo(s * 0.08, -s * 0.18, s * 0.13, -s * 0.21);
+          ctx.stroke();
+
+          drawTripundraAndEye(ctx, 0, -s * 0.29, s * 0.62, pal, bass);
+
+          // Shoulders / Lotus petals base
+          ctx.fillStyle = pal.secondary;
+          ctx.strokeStyle = pal.primary;
+          ctx.lineWidth = 2.5;
+          if (style === "lotus-bust") {
+            for (let p = -2; p <= 2; p++) {
+              ctx.save();
+              ctx.translate(0, s * 0.38);
+              ctx.rotate(p * 0.28);
+              ctx.beginPath();
+              ctx.ellipse(0, -s * 0.16, s * 0.09, s * 0.24, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+              ctx.restore();
+            }
+          } else {
+            ctx.beginPath();
+            ctx.quadraticCurveTo(0, s * 0.56, s * 0.38, s * 0.22);
+            ctx.lineTo(-s * 0.38, s * 0.22);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          }
+        } else if (style === "dark-trinetra") {
+          // Dark 3D silhouette with glowing golden third eye, cyan moon, and golden Trishul (Image 5 style)
+          drawTrishul(ctx, s * 0.46, -s * 0.04, s * 0.98, pal.primary);
+          drawCrescentMoon(ctx, -s * 0.18, -s * 0.52, s * 0.13, "#38bdf8");
+
+          ctx.fillStyle = "#07080d";
+          ctx.strokeStyle = "rgba(255,255,255,0.16)";
+          ctx.lineWidth = 2;
+
+          // Silhouette bust
+          ctx.beginPath();
+          ctx.arc(0, -s * 0.54, s * 0.12, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.ellipse(0, -s * 0.24, s * 0.21, s * 0.26, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(-s * 0.52, s * 0.48);
+          ctx.quadraticCurveTo(-s * 0.44, s * 0.05, 0, s * 0.05);
+          ctx.quadraticCurveTo(s * 0.44, s * 0.05, s * 0.52, s * 0.48);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Blazing Third Eye
+          drawTripundraAndEye(ctx, 0, -s * 0.28, s * 0.68, pal, bass);
+        } else if (style === "shivling-crest") {
+          // Jyotirlinga Sanctum Pillar
+          ctx.fillStyle = "#080a12";
+          ctx.strokeStyle = pal.primary;
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.roundRect(-s * 0.2, -s * 0.44, s * 0.4, s * 0.72, [s * 0.2, s * 0.2, 8, 8]);
+          ctx.fill();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.roundRect(-s * 0.44, s * 0.26, s * 0.88, s * 0.13, 8);
+          ctx.fill();
+          ctx.stroke();
+          drawTripundraAndEye(ctx, 0, -s * 0.14, s * 0.65, pal, bass);
+        } else if (style === "trishul-crest") {
+          drawTrishul(ctx, 0, 0, s * 1.15, pal.primary);
+          drawCrescentMoon(ctx, 0, -s * 0.12, s * 0.22, pal.accent);
+        } else {
+          // Sacred Pranava Om Mandala / Side Profile Emblem
+          ctx.fillStyle = pal.primary;
+          ctx.font = `bold ${Math.round(s * 0.88)}px serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("ॐ", 0, s * 0.03);
+        }
+
+        ctx.restore();
+      }
+
+      function renderArtworkToCanvas(ctx, width, height, artworkOrIndex, audioData, time) {
+        const item =
+          typeof artworkOrIndex === "number"
+            ? CATALOG[((artworkOrIndex % CATALOG.length) + CATALOG.length) % CATALOG.length]
+            : artworkOrIndex || CATALOG[0];
+
+        const bass = (audioData && audioData.bass) || 0;
+        const t = time || 0;
+        const pal = item.palette;
+
+        // Radial dark sacred backdrop
+        const grad = ctx.createRadialGradient(
+          width * 0.5,
+          height * 0.46,
+          10,
+          width * 0.5,
+          height * 0.5,
+          Math.max(width, height) * 0.7
+        );
+        grad.addColorStop(0, pal.bgInner);
+        grad.addColorStop(1, pal.bgOuter);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, width, height);
+
+        const size = Math.min(width, height) * 0.42;
+        drawHalo(ctx, width * 0.5, height * 0.48, size, item.halo, pal, bass, t);
+        drawArchetypeFigure(ctx, width * 0.5, height * 0.48, size, item, bass, t);
+      }
+
+      function pickUniqueArtworkForSong(topic, style, usedIds) {
+        const q = `${topic || ""} ${style || ""}`.toLowerCase();
+        const used = new Set(usedIds || []);
+        let matches = CATALOG.filter((item) =>
+          item.archetype.tags.some((tag) => q.includes(tag))
+        );
+        if (matches.length === 0) matches = CATALOG;
+        const unused = matches.filter((m) => !used.has(m.id));
+        const pool = unused.length > 0 ? unused : matches;
+        return pool[Math.floor(Math.random() * pool.length)];
+      }
+
+      global.SHIVA_ARTWORK_STUDIO = {
+        version: "1.0.0",
+        totalArtworks: CATALOG.length,
+        catalog: CATALOG,
+        archetypes: ARCHETYPES,
+        halos: HALOS,
+        palettes: PALETTES,
+        getArtworkByIndex: (i) => CATALOG[((i % CATALOG.length) + CATALOG.length) % CATALOG.length],
+        pickUniqueArtworkForSong,
+        renderArtworkToCanvas
+      };
+
+      // Interactive Gallery & Stage UI
+      const mainStage = document.getElementById("mainStage");
+      const activeTitle = document.getElementById("activeTitle");
+      const activeSub = document.getElementById("activeSub");
+      const shuffleBtn = document.getElementById("shuffleBtn");
+      const downloadPngBtn = document.getElementById("downloadPngBtn");
+      const searchInput = document.getElementById("searchInput");
+      const archetypeFilter = document.getElementById("archetypeFilter");
+      const paletteFilter = document.getElementById("paletteFilter");
+      const haloFilter = document.getElementById("haloFilter");
+      const galleryGrid = document.getElementById("galleryGrid");
+      const prevPage = document.getElementById("prevPage");
+      const nextPage = document.getElementById("nextPage");
+      const pageInfo = document.getElementById("pageInfo");
+
+      if (!mainStage) return;
+
+      let activeItem = CATALOG[0];
+      let filtered = CATALOG.slice();
+      let page = 0;
+      const PAGE_SIZE = 24;
+
+      ARCHETYPES.forEach((a) => {
+        const o = document.createElement("option");
+        o.value = a.id;
+        o.textContent = a.name;
+        archetypeFilter.appendChild(o);
+      });
+      PALETTES.forEach((p) => {
+        const o = document.createElement("option");
+        o.value = p.id;
+        o.textContent = p.name;
+        paletteFilter.appendChild(o);
+      });
+      HALOS.forEach((h) => {
+        const o = document.createElement("option");
+        o.value = h.id;
+        o.textContent = h.name;
+        haloFilter.appendChild(o);
+      });
+
+      function selectArtwork(item) {
+        activeItem = item;
+        activeTitle.textContent = `${item.code} • ${item.title}`;
+        activeSub.textContent = item.subtitle;
+      }
+
+      function applyFilters() {
+        const q = searchInput.value.trim().toLowerCase();
+        const aVal = archetypeFilter.value;
+        const pVal = paletteFilter.value;
+        const hVal = haloFilter.value;
+
+        filtered = CATALOG.filter((item) => {
+          if (aVal !== "all" && item.archetype.id !== aVal) return false;
+          if (pVal !== "all" && item.palette.id !== pVal) return false;
+          if (hVal !== "all" && item.halo.id !== hVal) return false;
+          if (q) {
+            const hay = `${item.code} ${item.title} ${item.subtitle} ${item.archetype.tags.join(" ")}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+        page = 0;
+        renderGrid();
+      }
+
+      function renderGrid() {
+        galleryGrid.innerHTML = "";
+        const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+        if (page >= totalPages) page = totalPages - 1;
+        const slice = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+
+        slice.forEach((item) => {
+          const card = document.createElement("div");
+          card.className = "thumb-card" + (item.id === activeItem.id ? " active" : "");
+          const c = document.createElement("canvas");
+          c.width = 240;
+          c.height = 240;
+          renderArtworkToCanvas(c.getContext("2d"), 240, 240, item, { bass: 0.25 }, 0.5);
+
+          const lbl = document.createElement("div");
+          lbl.className = "thumb-label";
+          lbl.textContent = `${item.code} ${item.title}`;
+
+          card.appendChild(c);
+          card.appendChild(lbl);
+          card.addEventListener("click", () => {
+            selectArtwork(item);
+            renderGrid();
+          });
+          galleryGrid.appendChild(card);
+        });
+
+        pageInfo.textContent = `Page ${page + 1} of ${totalPages} (${filtered.length} Artworks)`;
+        prevPage.disabled = page === 0;
+        nextPage.disabled = page >= totalPages - 1;
+      }
+
+      shuffleBtn.addEventListener("click", () => {
+        const pick = CATALOG[Math.floor(Math.random() * CATALOG.length)];
+        selectArtwork(pick);
+        renderGrid();
+      });
+
+      downloadPngBtn.addEventListener("click", () => {
+        const link = document.createElement("a");
+        link.download = `SHIVA-FREQUENCY-${activeItem.code.replace("#", "")}.png`;
+        link.href = mainStage.toDataURL("image/png");
+        link.click();
+      });
+
+      searchInput.addEventListener("input", applyFilters);
+      archetypeFilter.addEventListener("change", applyFilters);
+      paletteFilter.addEventListener("change", applyFilters);
+      haloFilter.addEventListener("change", applyFilters);
+      prevPage.addEventListener("click", () => { if (page > 0) { page--; renderGrid(); } });
+      nextPage.addEventListener("click", () => { page++; renderGrid(); });
+
+      const mainCtx = mainStage.getContext("2d");
+      function animate(now) {
+        const t = now * 0.001;
+        const pulse = Math.max(0, Math.sin(t * 3.5)) * 0.55;
+        renderArtworkToCanvas(mainCtx, mainStage.width, mainStage.height, activeItem, { bass: pulse }, t);
+        requestAnimationFrame(animate);
+      }
+
+      renderGrid();
+      requestAnimationFrame(animate);
+    })(window);
+  </script>
+</body>
+</html>

@@ -55,77 +55,101 @@ export async function loadShivaAssetPackFromHtml(htmlContent: string): Promise<{
 
   const safeScript = scriptCode.replace(/<\/script/gi, '<\\/script');
 
-  const iframe = document.createElement('iframe');
-  iframe.setAttribute('aria-hidden', 'true');
-  iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin');
-  iframe.style.display = 'none';
-  iframe.style.width = '0px';
-  iframe.style.height = '0px';
-  iframe.style.border = '0';
+  try {
+    const fn = new Function('window', 'self', 'globalThis', scriptCode);
+    const mockWin: any = window;
+    fn(mockWin, mockWin, mockWin);
 
-  const loadPromise = new Promise<ShivaAssetPackEngine>((resolve, reject) => {
-    let settled = false;
-    const timer = window.setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      iframe.remove();
-      reject(new Error('Timed out while initializing Divine Assets Pack engine.'));
-    }, 4000);
+    const pack = mockWin.SHIVA_ASSET_PACK;
+    if (
+      !pack ||
+      typeof pack.renderCompositeFrame !== 'function' ||
+      typeof pack.matchAssetForSong !== 'function' ||
+      !Array.isArray(pack.emblems) ||
+      !Array.isArray(pack.backgrounds) ||
+      !Array.isArray(pack.particles)
+    ) {
+      throw new Error(
+        'Uploaded HTML did not expose a valid SHIVA_ASSET_PACK engine API.'
+      );
+    }
+    return {
+      engine: pack,
+      destroy: () => {},
+    };
+  } catch (err) {
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+    iframe.style.display = 'none';
+    iframe.style.width = '0px';
+    iframe.style.height = '0px';
+    iframe.style.border = '0';
 
-    iframe.onload = () => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timer);
+    const loadPromise = new Promise<ShivaAssetPackEngine>((resolve, reject) => {
+      let settled = false;
+      const timer = window.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        iframe.remove();
+        reject(new Error('Timed out while initializing Divine Assets Pack engine.'));
+      }, 4000);
 
-      try {
-        const win = iframe.contentWindow as
-          | (Window & { SHIVA_ASSET_PACK?: ShivaAssetPackEngine })
-          | null;
-        const pack = win?.SHIVA_ASSET_PACK;
-        if (
-          !pack ||
-          typeof pack.renderCompositeFrame !== 'function' ||
-          typeof pack.matchAssetForSong !== 'function' ||
-          !Array.isArray(pack.emblems) ||
-          !Array.isArray(pack.backgrounds) ||
-          !Array.isArray(pack.particles)
-        ) {
+      iframe.onload = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+
+        try {
+          const win = iframe.contentWindow as
+            | (Window & { SHIVA_ASSET_PACK?: ShivaAssetPackEngine })
+            | null;
+          const pack = win?.SHIVA_ASSET_PACK;
+          if (
+            !pack ||
+            typeof pack.renderCompositeFrame !== 'function' ||
+            typeof pack.matchAssetForSong !== 'function' ||
+            !Array.isArray(pack.emblems) ||
+            !Array.isArray(pack.backgrounds) ||
+            !Array.isArray(pack.particles)
+          ) {
+            iframe.remove();
+            reject(
+              new Error(
+                'Uploaded HTML did not expose a valid SHIVA_ASSET_PACK engine API.'
+              )
+            );
+            return;
+          }
+          resolve(pack);
+        } catch (err) {
           iframe.remove();
           reject(
-            new Error(
-              'Uploaded HTML did not expose a valid SHIVA_ASSET_PACK engine API.'
-            )
+            err instanceof Error
+              ? err
+              : new Error('Failed to access SHIVA_ASSET_PACK inside sandboxed iframe.')
           );
-          return;
         }
-        resolve(pack);
-      } catch (err) {
+      };
+
+      iframe.onerror = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
         iframe.remove();
-        reject(
-          err instanceof Error
-            ? err
-            : new Error('Failed to access SHIVA_ASSET_PACK inside sandboxed iframe.')
-        );
-      }
+        reject(new Error('Failed to load Divine Assets Pack iframe.'));
+      };
+    });
+
+    document.body.appendChild(iframe);
+    iframe.srcdoc = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8" /></head><body><script>${safeScript}</script></body></html>`;
+
+    const engine = await loadPromise;
+    return {
+      engine,
+      destroy: () => {
+        iframe.remove();
+      },
     };
-
-    iframe.onerror = () => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timer);
-      iframe.remove();
-      reject(new Error('Failed to load Divine Assets Pack iframe.'));
-    };
-  });
-
-  document.body.appendChild(iframe);
-  iframe.srcdoc = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8" /></head><body><script>${safeScript}</script></body></html>`;
-
-  const engine = await loadPromise;
-  return {
-    engine,
-    destroy: () => {
-      iframe.remove();
-    },
-  };
+  }
 }

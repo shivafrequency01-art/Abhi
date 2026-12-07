@@ -3,11 +3,16 @@ import { Muxer as WebmMuxer, ArrayBufferTarget as WebmBufferTarget } from 'webm-
 import { ShivaVisualizerEngine } from '../canvas/ShivaVisualizerEngine';
 import {
   AudioMetrics,
+  LoadedVaultArtwork,
+  ShivaArtworkItem,
+  ShivaArtworkStudioEngine,
   ShivaAssetPackEngine,
-  ShivaAssetSelection,
   StudioSettings,
+  ShivaAssetSelection,
 } from '../types/studio';
 import { sanitizeFilename } from './videoRecorder';
+import { OUTRO_DURATION_SEC, renderShivaOutroFrame } from './shivaOutroRenderer';
+import { INTRO_DURATION_SEC, renderShivaIntroOverlay } from './shivaIntroRenderer';
 
 const FFT_SIZE = 2048;
 const BIN_COUNT = FFT_SIZE / 2;
@@ -231,6 +236,12 @@ export async function exportVideoFast(options: {
   emblemImage: HTMLImageElement | null;
   assetPack?: ShivaAssetPackEngine | null;
   assetPackSelection?: ShivaAssetSelection | null;
+  artworkStudio?: ShivaArtworkStudioEngine | null;
+  activeArtwork?: ShivaArtworkItem | null;
+  vaultArtwork?: LoadedVaultArtwork | null;
+  mainTopic?: string;
+  enableIntro?: boolean;
+  enableOutro?: boolean;
   onProgress: (percent: number) => void;
   signal?: AbortSignal;
 }): Promise<{ blob: Blob; blobUrl: string; filename: string }> {
@@ -241,6 +252,12 @@ export async function exportVideoFast(options: {
     emblemImage,
     assetPack = null,
     assetPackSelection = null,
+    artworkStudio = null,
+    activeArtwork = null,
+    vaultArtwork = null,
+    mainTopic = '',
+    enableIntro = true,
+    enableOutro = true,
     onProgress,
     signal,
   } = options;
@@ -259,16 +276,55 @@ export async function exportVideoFast(options: {
   const stereoAudio = await normalizeAudioToStereo48k(rawAudioBuffer);
   if (signal?.aborted) throw new Error('Export cancelled.');
 
-  const duration = stereoAudio.duration;
-  const totalFrames = Math.max(1, Math.ceil(duration * fps));
+  const songDuration = stereoAudio.duration;
+  const outroDuration = enableOutro ? OUTRO_DURATION_SEC : 0;
+  const songFrames = Math.max(1, Math.ceil(songDuration * fps));
+  const outroFrames = outroDuration > 0 ? Math.round(outroDuration * fps) : 0;
+  const totalFrames = songFrames + outroFrames;
   const codecCfg = await selectBestExportConfig(width, height, fps, videoBitrate);
   if (signal?.aborted) throw new Error('Export cancelled.');
 
+  // Extend audio with smooth fade-out and sacred tanpura-bell resonance tail if outro is enabled
+  const rawCh0 = stereoAudio.getChannelData(0);
+  const rawCh1 = stereoAudio.numberOfChannels > 1 ? stereoAudio.getChannelData(1) : rawCh0;
+  const songSampleCount = rawCh0.length;
+  const outroSampleCount = outroDuration > 0 ? Math.round(outroDuration * 48000) : 0;
+  const totalSampleCount = songSampleCount + outroSampleCount;
+
+  const ch0 = new Float32Array(totalSampleCount);
+  const ch1 = new Float32Array(totalSampleCount);
+  ch0.set(rawCh0, 0);
+  ch1.set(rawCh1, 0);
+
+  if (outroDuration > 0) {
+    // Smooth audio fade-out of song in the last 1.5 seconds before outro
+    const fadeDurationSamples = Math.min(songSampleCount, Math.round(1.5 * 48000));
+    const fadeStart = songSampleCount - fadeDurationSamples;
+    for (let i = fadeStart; i < songSampleCount; i++) {
+      const p = (i - fadeStart) / fadeDurationSamples;
+      const gain = 0.5 * (1 + Math.cos(p * Math.PI)); // smooth cosine S-curve
+      ch0[i] *= gain;
+      ch1[i] *= gain;
+    }
+
+    // Sacred tanpura-bell resonance tail for the 5-second outro
+    for (let i = 0; i < outroSampleCount; i++) {
+      const t = i / 48000;
+      const decay = Math.exp(-t * 0.85) * Math.max(0, 1 - t / outroDuration);
+      const bell =
+        (Math.sin(2 * Math.PI * 432 * t) * 0.55 +
+          Math.sin(2 * Math.PI * 864 * t) * 0.25 +
+          Math.sin(2 * Math.PI * 216 * t) * 0.35) *
+        0.14 *
+        decay;
+      ch0[songSampleCount + i] = bell;
+      ch1[songSampleCount + i] = bell;
+    }
+  }
+
   // Mix mono PCM for offline FFT spectrum analysis
-  const ch0 = stereoAudio.getChannelData(0);
-  const ch1 = stereoAudio.numberOfChannels > 1 ? stereoAudio.getChannelData(1) : ch0;
-  const monoSamples = new Float32Array(ch0.length);
-  for (let i = 0; i < ch0.length; i++) {
+  const monoSamples = new Float32Array(totalSampleCount);
+  for (let i = 0; i < totalSampleCount; i++) {
     monoSamples[i] = (ch0[i] + ch1[i]) * 0.5;
   }
 
@@ -284,6 +340,8 @@ export async function exportVideoFast(options: {
   engine.setCustomBackgroundImages(customBgImages);
   engine.setEmblemImage(emblemImage);
   engine.setAssetPack(assetPack, assetPackSelection);
+  engine.setArtworkStudio(artworkStudio, activeArtwork);
+  engine.setVaultArtwork(vaultArtwork);
 
   let encoderError: Error | null = null;
 
@@ -330,6 +388,7 @@ export async function exportVideoFast(options: {
       ch1,
       monoSamples,
       sampleRate: 48000,
+      songFrames,
       totalFrames,
       fps,
       width,
@@ -340,6 +399,8 @@ export async function exportVideoFast(options: {
       settings,
       videoEncoder,
       audioEncoder,
+      enableIntro,
+      mainTopic,
       getError: () => encoderError,
       onProgress,
       signal,
@@ -403,6 +464,7 @@ export async function exportVideoFast(options: {
       ch1,
       monoSamples,
       sampleRate: 48000,
+      songFrames,
       totalFrames,
       fps,
       width,
@@ -413,6 +475,8 @@ export async function exportVideoFast(options: {
       settings,
       videoEncoder,
       audioEncoder,
+      enableIntro,
+      mainTopic,
       getError: () => encoderError,
       onProgress,
       signal,
@@ -433,6 +497,7 @@ async function encodeAllAudioAndVideo(params: {
   ch1: Float32Array;
   monoSamples: Float32Array;
   sampleRate: number;
+  songFrames: number;
   totalFrames: number;
   fps: number;
   width: number;
@@ -443,6 +508,8 @@ async function encodeAllAudioAndVideo(params: {
   settings: StudioSettings;
   videoEncoder: VideoEncoder;
   audioEncoder: AudioEncoder;
+  enableIntro: boolean;
+  mainTopic: string;
   getError: () => Error | null;
   onProgress: (percent: number) => void;
   signal?: AbortSignal;
@@ -452,6 +519,7 @@ async function encodeAllAudioAndVideo(params: {
     ch1,
     monoSamples,
     sampleRate,
+    songFrames,
     totalFrames,
     fps,
     width,
@@ -462,6 +530,8 @@ async function encodeAllAudioAndVideo(params: {
     settings,
     videoEncoder,
     audioEncoder,
+    enableIntro,
+    mainTopic,
     getError,
     onProgress,
     signal,
@@ -514,30 +584,47 @@ async function encodeAllAudioAndVideo(params: {
       if (err) throw err;
 
       const timeSec = f * frameDt;
-      const sampleOffset = Math.floor(timeSec * sampleRate);
 
-      const metrics = computeFftFrame(
-        monoSamples,
-        sampleOffset,
-        sampleRate,
-        re,
-        im,
-        freqData,
-        timeData
-      );
+      if (f < songFrames) {
+        const sampleOffset = Math.floor(timeSec * sampleRate);
 
-      engine.renderFrame(
-        ctx,
-        width,
-        height,
-        timeSec,
-        freqData,
-        timeData,
-        metrics,
-        settings,
-        frameDt,
-        totalFrames > 1 ? f / (totalFrames - 1) : 0
-      );
+        const metrics = computeFftFrame(
+          monoSamples,
+          sampleOffset,
+          sampleRate,
+          re,
+          im,
+          freqData,
+          timeData
+        );
+
+        engine.renderFrame(
+          ctx,
+          width,
+          height,
+          timeSec,
+          freqData,
+          timeData,
+          metrics,
+          settings,
+          frameDt,
+          songFrames > 1 ? f / (songFrames - 1) : 0
+        );
+
+        if (enableIntro && timeSec <= INTRO_DURATION_SEC) {
+          renderShivaIntroOverlay(
+            ctx,
+            width,
+            height,
+            timeSec,
+            mainTopic || settings.trackTitle,
+            INTRO_DURATION_SEC
+          );
+        }
+      } else {
+        const outroElapsed = (f - songFrames) * frameDt;
+        renderShivaOutroFrame(ctx, width, height, outroElapsed, OUTRO_DURATION_SEC);
+      }
 
       const timestampUs = Math.round(timeSec * 1_000_000);
       const frame = new VideoFrame(offCanvas, {

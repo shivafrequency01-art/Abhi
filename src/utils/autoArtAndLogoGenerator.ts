@@ -220,7 +220,7 @@ export async function generateAutoCoverArtwork(options: {
   ctx.fillStyle = mist;
   ctx.fillRect(0, height * 0.72, width, height * 0.28);
 
-  const label = `Kailash ${palette?.themeLabel || preset.name} Art`;
+  const label = `Kailash ${palette?.themeLabel ?? preset?.name ?? 'Mahakal Raudra Agni'} Art`;
   const image = await canvasToImage(canvas);
   return { image, label };
 }

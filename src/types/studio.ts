@@ -38,6 +38,26 @@ export interface CustomBackgroundAsset {
   image: HTMLImageElement;
 }
 
+export interface ShivaVaultArtworkMeta {
+  id: string;
+  name: string;
+  addedAt: number;
+  usedCount: number;
+  lastUsedAt: number | null;
+  hasDarkBg: boolean;
+}
+
+export interface ShivaVaultStats {
+  totalCount: number;
+  unusedCount: number;
+}
+
+export interface LoadedVaultArtwork {
+  meta: ShivaVaultArtworkMeta;
+  image: HTMLImageElement;
+  objectUrl: string;
+}
+
 export interface ShivaAssetEmblem {
   id: string;
   name: string;
@@ -90,6 +110,65 @@ export interface ShivaAssetPackEngine {
   ) => void;
 }
 
+export interface ShivaArtworkPalette {
+  id: string;
+  name: string;
+  bgInner: string;
+  bgOuter: string;
+  primary: string;
+  secondary: string;
+  accent: string;
+  skin: string;
+  glow: string;
+}
+
+export interface ShivaArtworkArchetype {
+  id: string;
+  name: string;
+  style: string;
+  tags: string[];
+}
+
+export interface ShivaArtworkHalo {
+  id: string;
+  name: string;
+  kind: string;
+}
+
+export interface ShivaArtworkItem {
+  index: number;
+  code: string;
+  id: string;
+  title: string;
+  subtitle: string;
+  archetype: ShivaArtworkArchetype;
+  halo: ShivaArtworkHalo;
+  palette: ShivaArtworkPalette;
+}
+
+export interface ShivaArtworkStudioEngine {
+  version: string;
+  totalArtworks: number;
+  catalog: ShivaArtworkItem[];
+  archetypes: ShivaArtworkArchetype[];
+  halos: ShivaArtworkHalo[];
+  palettes: ShivaArtworkPalette[];
+  getArtworkByIndex: (i: number) => ShivaArtworkItem;
+  pickUniqueArtworkForSong: (
+    topic: string,
+    style: string,
+    usedIds: string[]
+  ) => ShivaArtworkItem;
+  renderArtworkToCanvas: (
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    artworkOrIndex: ShivaArtworkItem | number,
+    audioData: { bass: number; mid?: number; treble?: number },
+    time: number
+  ) => void;
+}
+
 export interface ThemePalette {
   themeLabel: string;
   primaryColor: string;
@@ -121,6 +200,55 @@ export interface MoodPreset {
   mandalaSpeed: number;
 }
 
+export type MandalaFrameType =
+  | 'sri-yantra'
+  | 'lotus-12'
+  | 'rudraksha-108'
+  | 'kalabhairava-rings'
+  | 'shockwave-ripples';
+
+export type DivineEmblemType =
+  | 'trishul-damru'
+  | 'pranava-om'
+  | 'trinetra-tripundra'
+  | 'nataraja-fire'
+  | 'jyotirlinga-pillar'
+  | 'adiyogi-kailash'
+  | 'chandrashekhar-moon'
+  | 'vasuki-kundalini';
+
+export type GenreVisualizerMode =
+  | 'vajra-bars'
+  | 'meditation-rings'
+  | 'psy-spirals'
+  | 'tandav-halos';
+
+export type DivineParticleMode =
+  | 'rudra-embers'
+  | 'cosmic-stardust'
+  | 'vajra-lightning'
+  | 'golden-diyas';
+
+export interface VisualDNA {
+  dnaKey: string;
+  titleSeed: number;
+  style: ShivaMusicStyle;
+  sceneSequence: [DivineSceneId, DivineSceneId, DivineSceneId, DivineSceneId];
+  mandalaFrame: MandalaFrameType;
+  emblemType: DivineEmblemType;
+  visualizerGenreMode: GenreVisualizerMode;
+  particleMode: DivineParticleMode;
+  backdropGradientIndex: number;
+  palette: ThemePalette;
+  emblemLabel: string;
+  energySignature: {
+    bpm: number;
+    subBass: number;
+    brightness: number;
+    tempoMultiplier: number;
+  };
+}
+
 export interface StudioSettings {
   presetId: MoodPresetId;
   sceneMode: DivineSceneMode;
@@ -130,6 +258,7 @@ export interface StudioSettings {
   exportQuality: ExportQualityMode;
   geometryMotif: GeometryMotif;
   customPalette: ThemePalette | null;
+  visualDna?: VisualDNA | null;
   bassPulseIntensity: number; // 0 to 2
   particleDensity: number; // 0.1 to 2
   glowStrength: number; // 0 to 2

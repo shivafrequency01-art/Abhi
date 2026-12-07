@@ -20,11 +20,18 @@ import {
   AudioStyleAnalysis,
   CustomBackgroundAsset,
   DivineSceneMode,
+  GeometryMotif,
+  LoadedVaultArtwork,
+  MandalaFrameType,
   MoodPresetId,
+  ShivaArtworkItem,
+  ShivaArtworkStudioEngine,
   ShivaAssetPackEngine,
   ShivaAssetSelection,
   ShivaMusicStyle,
+  ShivaVaultStats,
   StudioSettings,
+  VisualDNA,
 } from './types/studio';
 import { StudioSidebar } from './components/StudioSidebar';
 import { TransportBar } from './components/TransportBar';
@@ -40,6 +47,7 @@ import {
 } from './utils/songThemeGenerator';
 import { getPresetForShivaStyle } from './utils/audioStyleDetector';
 import { matchDivineScene } from './utils/divineScenes';
+import { computeSongVisualDNA } from './utils/visualDnaEngine';
 import { generateAutoCenterLogo } from './utils/autoArtAndLogoGenerator';
 import {
   clearSavedDivineAssetPack,
@@ -47,18 +55,53 @@ import {
   loadShivaAssetPackFromHtml,
   saveDivineAssetPackToStorage,
 } from './utils/shivaAssetPackLoader';
+import {
+  clearSavedArtworkStudio,
+  getSavedArtworkStudio,
+  loadShivaArtworkStudioFromHtml,
+  pickAndRecordUniqueArtwork,
+  saveArtworkStudioToStorage,
+} from './utils/shivaArtworkStudioLoader';
+import {
+  addImagesToVault,
+  clearArtVault,
+  getVaultStats,
+  loadVaultArtworkById,
+  pickLeastUsedVaultArtwork,
+} from './utils/shivaArtVault';
+import { SHIVA_1200_ENGINE } from './utils/shiva1200Engine';
+import { OUTRO_DURATION_SEC, renderShivaOutroFrame } from './utils/shivaOutroRenderer';
+import { INTRO_DURATION_SEC, renderShivaIntroOverlay } from './utils/shivaIntroRenderer';
+
+const VAULT_AUTO_PICK_STORAGE_KEY = 'shiva_vault_auto_pick';
 
 const DEFAULT_PRESET = MOOD_PRESETS['tandav-fire'];
+
+const MOTIF_TO_MANDALA: Record<GeometryMotif, MandalaFrameType> = {
+  'trishul-lotus': 'lotus-12',
+  'sri-yantra': 'sri-yantra',
+  'damaru-vortex': 'kalabhairava-rings',
+  'kailash-chakra': 'rudraksha-108',
+  'cosmic-orbit': 'shockwave-ripples',
+};
+
+const INITIAL_DNA_RESULT = computeSongVisualDNA({
+  topic: 'MAHAKAL KA TANDAV',
+  filename: 'Mahakal Ka Tandav',
+  style: DEFAULT_SHIVA_STYLE,
+  recordHistory: false,
+});
 
 const INITIAL_SETTINGS: StudioSettings = {
   presetId: 'tandav-fire',
   sceneMode: 'auto',
-  resolvedSceneId: 'mahakal-agni',
+  resolvedSceneId: INITIAL_DNA_RESULT.primarySceneId,
   autoEvolveScenes: true,
   aspectRatio: '16:9',
-  exportQuality: 'fast-hd',
+  exportQuality: 'full-hd',
   geometryMotif: DEFAULT_PRESET.defaultGeometry,
-  customPalette: null,
+  customPalette: INITIAL_DNA_RESULT.dna.palette,
+  visualDna: INITIAL_DNA_RESULT.dna,
   bassPulseIntensity: DEFAULT_PRESET.defaultBassPulse,
   particleDensity: DEFAULT_PRESET.defaultParticleDensity,
   glowStrength: DEFAULT_PRESET.defaultGlowStrength,
@@ -81,7 +124,9 @@ export default function App() {
   const [isDemoMode, setIsDemoMode] = useState(false);
   const [customBgAssets, setCustomBgAssets] = useState<CustomBackgroundAsset[]>([]);
   const [emblemFileName, setEmblemFileName] = useState<string | null>(null);
-  const [autoEmblemLabel, setAutoEmblemLabel] = useState<string | null>(null);
+  const [autoEmblemLabel, setAutoEmblemLabel] = useState<string | null>(
+    INITIAL_DNA_RESULT.dna.emblemLabel
+  );
   const [isDraggingFile, setIsDraggingFile] = useState(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -103,17 +148,60 @@ export default function App() {
   const [assetPackName, setAssetPackName] = useState<string | null>(null);
   const [assetPackSelection, setAssetPackSelection] = useState<ShivaAssetSelection | null>(null);
   const [assetPackAutoMatch, setAssetPackAutoMatch] = useState(true);
+  const [artworkStudio, setArtworkStudio] = useState<ShivaArtworkStudioEngine | null>(
+    () => SHIVA_1200_ENGINE
+  );
+  const [artworkStudioName, setArtworkStudioName] = useState<string | null>(
+    () => 'Built-in 1,200 Artworks Engine'
+  );
+  const [activeArtwork, setActiveArtwork] = useState<ShivaArtworkItem | null>(
+    () => SHIVA_1200_ENGINE.catalog[0]
+  );
+  const [artworkAutoMatch, setArtworkAutoMatch] = useState(true);
+  const [vaultStats, setVaultStats] = useState<ShivaVaultStats>({
+    totalCount: 0,
+    unusedCount: 0,
+  });
+  const [activeVaultArtwork, setActiveVaultArtwork] = useState<LoadedVaultArtwork | null>(null);
+  const [vaultAutoPick, setVaultAutoPick] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(VAULT_AUTO_PICK_STORAGE_KEY);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [vaultUploadProgress, setVaultUploadProgress] = useState<{
+    processed: number;
+    total: number;
+  } | null>(null);
   const [statusBanner, setStatusBanner] = useState<{
     type: 'error' | 'success';
     message: string;
   } | null>(null);
+  const [enableIntro, setEnableIntro] = useState(true);
+  const enableIntroRef = useRef(true);
+  const [enableOutro, setEnableOutro] = useState(true);
+  const enableOutroRef = useRef(true);
+  const [isPreviewingIntro, setIsPreviewingIntro] = useState(false);
+  const isPreviewingIntroRef = useRef(false);
+  const introPreviewStartRef = useRef(0);
+  const [isPreviewingOutro, setIsPreviewingOutro] = useState(false);
+  const isPreviewingOutroRef = useRef(false);
+  const outroPreviewStartRef = useRef(0);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const audioInputQuickRef = useRef<HTMLInputElement | null>(null);
   const stickyAudioInputRef = useRef<HTMLInputElement | null>(null);
 
-  const audioEngineRef = useRef<AudioEngine | null>(null);
-  const visualizerRef = useRef<ShivaVisualizerEngine | null>(null);
+  const audioEngineRef = useRef<AudioEngine>(null as any);
+  if (!audioEngineRef.current) {
+    audioEngineRef.current = new AudioEngine();
+  }
+  const visualizerRef = useRef<ShivaVisualizerEngine>(null as any);
+  if (!visualizerRef.current) {
+    visualizerRef.current = new ShivaVisualizerEngine();
+  }
   const settingsRef = useRef<StudioSettings>(INITIAL_SETTINGS);
   const customBgAssetsRef = useRef<CustomBackgroundAsset[]>([]);
   const emblemImageRef = useRef<HTMLImageElement | null>(null);
@@ -123,11 +211,21 @@ export default function App() {
   const mainTopicRef = useRef<string>('');
   const audioFileNameRef = useRef<string | null>(null);
   const detectedStyleRef = useRef<ShivaMusicStyle>(DEFAULT_SHIVA_STYLE);
+  const audioAnalysisRef = useRef<AudioStyleAnalysis | null>(null);
   const assetPackRef = useRef<ShivaAssetPackEngine | null>(null);
   const assetPackNameRef = useRef<string | null>(null);
   const assetPackSelectionRef = useRef<ShivaAssetSelection | null>(null);
   const assetPackAutoMatchRef = useRef(true);
   const assetPackDestroyRef = useRef<(() => void) | null>(null);
+  const artworkStudioRef = useRef<ShivaArtworkStudioEngine | null>(SHIVA_1200_ENGINE);
+  const artworkStudioNameRef = useRef<string | null>('Built-in 1,200 Artworks Engine');
+  const activeArtworkRef = useRef<ShivaArtworkItem | null>(SHIVA_1200_ENGINE.catalog[0]);
+  const artworkAutoMatchRef = useRef(true);
+  const artworkStudioDestroyRef = useRef<(() => void) | null>(null);
+  const vaultStatsRef = useRef<ShivaVaultStats>({ totalCount: 0, unusedCount: 0 });
+  const activeVaultArtworkRef = useRef<LoadedVaultArtwork | null>(null);
+  const vaultAutoPickRef = useRef(vaultAutoPick);
+  const topicArtworkDebounceRef = useRef<number | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
   const exportJobIdRef = useRef(0);
   const uploadSeqRef = useRef(0);
@@ -150,10 +248,28 @@ export default function App() {
     detectedStyleRef.current = detectedStyle;
   }, [detectedStyle]);
 
+  useEffect(() => {
+    audioAnalysisRef.current = audioAnalysis;
+  }, [audioAnalysis]);
+
+  const applyActiveVaultArtwork = useCallback((next: LoadedVaultArtwork | null) => {
+    const prev = activeVaultArtworkRef.current;
+    activeVaultArtworkRef.current = next;
+    setActiveVaultArtwork(next);
+    visualizerRef.current?.setVaultArtwork(next);
+    if (prev && prev.objectUrl !== next?.objectUrl) {
+      URL.revokeObjectURL(prev.objectUrl);
+    }
+  }, []);
+
   const syncAutoVisuals = useCallback(
     async (_songName: string, targetSettings: StudioSettings, _salt: number) => {
       const genId = ++autoVisualsGenRef.current;
       if (manualEmblemRef.current) return;
+
+      if (targetSettings.visualDna?.emblemLabel) {
+        setAutoEmblemLabel(targetSettings.visualDna.emblemLabel);
+      }
 
       try {
         const { image, label } = await generateAutoCenterLogo({
@@ -163,8 +279,8 @@ export default function App() {
         });
         if (autoVisualsGenRef.current !== genId || manualEmblemRef.current) return;
         emblemImageRef.current = image;
-        visualizerRef.current?.setEmblemImage(image);
-        setAutoEmblemLabel(label);
+        visualizerRef.current?.setEmblemImage(image, false);
+        setAutoEmblemLabel(targetSettings.visualDna?.emblemLabel || label);
       } catch {
         // Fallback silently to procedural sacred mandala
       }
@@ -174,11 +290,10 @@ export default function App() {
 
   // Initialize engines + 60fps live preview loop
   useEffect(() => {
-    const audioEngine = new AudioEngine();
-    const visualizer = new ShivaVisualizerEngine();
-    audioEngineRef.current = audioEngine;
-    visualizerRef.current = visualizer;
-    void syncAutoVisuals(INITIAL_SETTINGS.trackTitle, INITIAL_SETTINGS, 0);
+    const audioEngine = audioEngineRef.current;
+    const visualizer = visualizerRef.current;
+    artworkStudioRef.current = SHIVA_1200_ENGINE;
+    visualizer.setArtworkStudio(SHIVA_1200_ENGINE, SHIVA_1200_ENGINE.catalog[0]);
 
     let unmounted = false;
     const savedPack = getSavedDivineAssetPack();
@@ -214,6 +329,56 @@ export default function App() {
         });
     }
 
+    const savedArtworkStudio = getSavedArtworkStudio();
+    if (savedArtworkStudio) {
+      void loadShivaArtworkStudioFromHtml(savedArtworkStudio.htmlContent)
+        .then(({ engine: studioEngine, destroy }) => {
+          if (unmounted) {
+            destroy();
+            return;
+          }
+          artworkStudioDestroyRef.current?.();
+          artworkStudioDestroyRef.current = destroy;
+          artworkStudioRef.current = studioEngine;
+          artworkStudioNameRef.current = savedArtworkStudio.fileName;
+          setArtworkStudio(studioEngine);
+          setArtworkStudioName(savedArtworkStudio.fileName);
+
+          const picked = pickAndRecordUniqueArtwork(
+            studioEngine,
+            mainTopicRef.current || songBaseNameRef.current,
+            detectedStyleRef.current
+          );
+          activeArtworkRef.current = picked;
+          setActiveArtwork(picked);
+          visualizer.setArtworkStudio(studioEngine, picked);
+        })
+        .catch(() => {
+          clearSavedArtworkStudio();
+        });
+    }
+
+    // Hydrate IndexedDB Shiva Art Vault stats and preview artwork
+    void getVaultStats()
+      .then(async (stats) => {
+        if (unmounted) return;
+        vaultStatsRef.current = stats;
+        setVaultStats(stats);
+        if (stats.totalCount > 0) {
+          const picked = await pickLeastUsedVaultArtwork({ markUsed: false });
+          if (unmounted) {
+            if (picked) URL.revokeObjectURL(picked.objectUrl);
+            return;
+          }
+          if (picked) {
+            applyActiveVaultArtwork(picked);
+          }
+        }
+      })
+      .catch(() => {
+        // Ignore IndexedDB hydration errors cleanly
+      });
+
     audioEngine.setOnEnded(() => {
       setIsPlaying(false);
     });
@@ -239,26 +404,58 @@ export default function App() {
 
         const ctx = canvas.getContext('2d');
         if (ctx) {
-          const { freqData, timeData, metrics } = audioEngine.getAnalyserData();
-          const mode = audioEngine.getMode();
-          const trackTime = mode !== 'none' ? audioEngine.getCurrentTime() : now / 1000;
-          const trackDur = durationRef.current > 1 ? durationRef.current : 45;
-          const progress01 =
-            mode !== 'none'
-              ? Math.min(1, Math.max(0, trackTime / trackDur))
-              : ((now / 1000) % 45) / 45;
-          visualizer.renderFrame(
-            ctx,
-            targetW,
-            targetH,
-            now / 1000,
-            freqData,
-            timeData,
-            metrics,
-            currentSettings,
-            dt,
-            progress01
-          );
+          if (isPreviewingOutroRef.current) {
+            const outroElapsed =
+              ((now - outroPreviewStartRef.current) / 1000) % OUTRO_DURATION_SEC;
+            renderShivaOutroFrame(ctx, targetW, targetH, outroElapsed, OUTRO_DURATION_SEC);
+          } else {
+            const { freqData, timeData, metrics } = audioEngine.getAnalyserData();
+            const mode = audioEngine.getMode();
+            const trackTime = mode !== 'none' ? audioEngine.getCurrentTime() : now / 1000;
+            const trackDur = durationRef.current > 1 ? durationRef.current : 45;
+            const progress01 =
+              mode !== 'none'
+                ? Math.min(1, Math.max(0, trackTime / trackDur))
+                : ((now / 1000) % 45) / 45;
+            visualizer.renderFrame(
+              ctx,
+              targetW,
+              targetH,
+              now / 1000,
+              freqData,
+              timeData,
+              metrics,
+              currentSettings,
+              dt,
+              progress01
+            );
+
+            if (isPreviewingIntroRef.current) {
+              const introElapsed =
+                ((now - introPreviewStartRef.current) / 1000) % INTRO_DURATION_SEC;
+              renderShivaIntroOverlay(
+                ctx,
+                targetW,
+                targetH,
+                introElapsed,
+                mainTopicRef.current || songBaseNameRef.current || currentSettings.trackTitle,
+                INTRO_DURATION_SEC
+              );
+            } else if (
+              enableIntroRef.current &&
+              mode !== 'none' &&
+              trackTime <= INTRO_DURATION_SEC
+            ) {
+              renderShivaIntroOverlay(
+                ctx,
+                targetW,
+                targetH,
+                trackTime,
+                mainTopicRef.current || songBaseNameRef.current || currentSettings.trackTitle,
+                INTRO_DURATION_SEC
+              );
+            }
+          }
         }
       }
 
@@ -281,20 +478,29 @@ export default function App() {
       unmounted = true;
       cancelAnimationFrame(rafId);
       exportAbortRef.current?.abort();
+      if (topicArtworkDebounceRef.current !== null) {
+        window.clearTimeout(topicArtworkDebounceRef.current);
+      }
       assetPackDestroyRef.current?.();
       assetPackDestroyRef.current = null;
+      artworkStudioDestroyRef.current?.();
+      artworkStudioDestroyRef.current = null;
       customBgAssetsRef.current.forEach((asset) => {
         URL.revokeObjectURL(asset.url);
       });
       if (emblemUrlRef.current) {
         URL.revokeObjectURL(emblemUrlRef.current);
       }
+      if (activeVaultArtworkRef.current) {
+        URL.revokeObjectURL(activeVaultArtworkRef.current.objectUrl);
+        activeVaultArtworkRef.current = null;
+      }
       if (lastExportUrlRef.current) {
         URL.revokeObjectURL(lastExportUrlRef.current);
       }
       audioEngine.dispose();
     };
-  }, [syncAutoVisuals]);
+  }, [applyActiveVaultArtwork, syncAutoVisuals]);
 
   const showBanner = useCallback((type: 'error' | 'success', message: string) => {
     setStatusBanner({ type, message });
@@ -326,7 +532,8 @@ export default function App() {
         aspectRatio: s.aspectRatio,
         exportQuality: s.exportQuality,
         geometryMotif: s.geometryMotif,
-        customPalette: s.customPalette?.themeLabel ?? null,
+        customPalette: s.customPalette?.themeLabel ?? 'Mahakal Raudra Agni',
+        visualDnaKey: s.visualDna?.dnaKey ?? null,
         bassPulseIntensity: s.bassPulseIntensity,
         particleDensity: s.particleDensity,
         glowStrength: s.glowStrength,
@@ -345,6 +552,11 @@ export default function App() {
         assetPackSelection: assetPackSelectionRef.current
           ? `${assetPackSelectionRef.current.emblemId}|${assetPackSelectionRef.current.backgroundId}|${assetPackSelectionRef.current.particleId}`
           : null,
+        artworkStudioName: artworkStudioNameRef.current ?? null,
+        activeArtworkId: activeArtworkRef.current?.id ?? null,
+        vaultArtworkId: activeVaultArtworkRef.current?.meta.id ?? null,
+        enableIntro: enableIntroRef.current,
+        enableOutro: enableOutroRef.current,
       }),
     []
   );
@@ -372,6 +584,7 @@ export default function App() {
       const targetSettings = options.settingsSnapshot ?? settingsRef.current;
       const sourceTag = options.sourceTag ?? targetFile?.name ?? 'demo';
 
+      let exportVaultSnapshot: LoadedVaultArtwork | null = null;
       try {
         setIsExporting(true);
         setExportProgress(1);
@@ -381,6 +594,18 @@ export default function App() {
           return;
         }
 
+        const activeVaultId = activeVaultArtworkRef.current?.meta.id ?? null;
+        if (activeVaultId) {
+          try {
+            exportVaultSnapshot = await loadVaultArtworkById(activeVaultId);
+          } catch {
+            exportVaultSnapshot = activeVaultArtworkRef.current;
+          }
+          if (abortController.signal.aborted || exportJobIdRef.current !== jobId) {
+            return;
+          }
+        }
+
         const { blob, blobUrl, filename } = await exportVideoFast({
           audioBuffer,
           settings: targetSettings,
@@ -388,6 +613,12 @@ export default function App() {
           emblemImage: emblemImageRef.current,
           assetPack: assetPackRef.current,
           assetPackSelection: assetPackSelectionRef.current,
+          artworkStudio: artworkStudioRef.current,
+          activeArtwork: activeArtworkRef.current,
+          vaultArtwork: exportVaultSnapshot,
+          mainTopic: mainTopicRef.current || songBaseNameRef.current || targetSettings.trackTitle,
+          enableIntro: enableIntroRef.current,
+          enableOutro: enableOutroRef.current,
           onProgress: (pct) => {
             if (exportJobIdRef.current === jobId) {
               setExportProgress(pct);
@@ -418,7 +649,7 @@ export default function App() {
         if (exportJobIdRef.current !== jobId) return;
         if (err instanceof Error && err.message === 'Export cancelled.') {
           if (manualCancelRef.current) {
-            showBanner('error', 'Video rendering cancelled.');
+            showBanner('error', 'Render Cancelled');
           }
         } else {
           showBanner(
@@ -427,6 +658,12 @@ export default function App() {
           );
         }
       } finally {
+        if (
+          exportVaultSnapshot &&
+          exportVaultSnapshot.objectUrl !== activeVaultArtworkRef.current?.objectUrl
+        ) {
+          URL.revokeObjectURL(exportVaultSnapshot.objectUrl);
+        }
         if (exportJobIdRef.current === jobId) {
           exportAbortRef.current = null;
           setIsExporting(false);
@@ -482,14 +719,17 @@ export default function App() {
         const analysis = await engine.analyzeStyle(baseName);
         if (uploadSeqRef.current !== uploadSeq) return;
 
-        const stylePreset = MOOD_PRESETS[analysis.presetId];
-        const useSongPalette = songTheme.presetId === analysis.presetId;
-
-        const matchedSceneId = matchDivineScene({
-          topic: mainTopicRef.current,
+        audioAnalysisRef.current = analysis;
+        const dnaResult = computeSongVisualDNA({
+          topic: mainTopicRef.current || cleanTitle || baseName,
           filename: file.name,
           style: analysis.style,
+          analysis,
+          assetPack: assetPackRef.current,
+          recordHistory: true,
         });
+
+        const stylePreset = MOOD_PRESETS[analysis.presetId];
 
         const nextSettings: StudioSettings = {
           ...settingsRef.current,
@@ -497,12 +737,11 @@ export default function App() {
           presetId: stylePreset.id,
           resolvedSceneId:
             settingsRef.current.sceneMode === 'auto'
-              ? matchedSceneId
+              ? dnaResult.primarySceneId
               : settingsRef.current.sceneMode,
-          customPalette: useSongPalette ? songTheme.customPalette ?? null : null,
-          geometryMotif: useSongPalette
-            ? songTheme.geometryMotif ?? stylePreset.defaultGeometry
-            : stylePreset.defaultGeometry,
+          customPalette: dnaResult.dna.palette,
+          visualDna: dnaResult.dna,
+          geometryMotif: stylePreset.defaultGeometry,
           bassPulseIntensity: stylePreset.defaultBassPulse,
           particleDensity: stylePreset.defaultParticleDensity,
           glowStrength: stylePreset.defaultGlowStrength,
@@ -514,21 +753,47 @@ export default function App() {
         setDetectedStyle(analysis.style);
         detectedStyleRef.current = analysis.style;
         setAudioAnalysis(analysis);
+        setAutoEmblemLabel(dnaResult.dna.emblemLabel);
         setAutoSeoSignal((n) => n + 1);
 
-        if (assetPackRef.current && assetPackAutoMatchRef.current) {
-          const matched = assetPackRef.current.matchAssetForSong(
+        if (assetPackRef.current && assetPackAutoMatchRef.current && dnaResult.assetPackSelection) {
+          assetPackSelectionRef.current = dnaResult.assetPackSelection;
+          setAssetPackSelection(dnaResult.assetPackSelection);
+          visualizerRef.current?.setAssetPack(assetPackRef.current, dnaResult.assetPackSelection);
+        }
+
+        if (artworkStudioRef.current && artworkAutoMatchRef.current) {
+          const picked = pickAndRecordUniqueArtwork(
+            artworkStudioRef.current,
             mainTopicRef.current || cleanTitle || baseName,
             analysis.style
           );
-          const nextSel: ShivaAssetSelection = {
-            emblemId: matched.emblem.id,
-            backgroundId: matched.background.id,
-            particleId: matched.particle.id,
-          };
-          assetPackSelectionRef.current = nextSel;
-          setAssetPackSelection(nextSel);
-          visualizerRef.current?.setAssetPack(assetPackRef.current, nextSel);
+          activeArtworkRef.current = picked;
+          setActiveArtwork(picked);
+          visualizerRef.current?.setArtworkStudio(artworkStudioRef.current, picked);
+        }
+
+        if (vaultStatsRef.current.totalCount > 0 && vaultAutoPickRef.current) {
+          try {
+            const nextVault = await pickLeastUsedVaultArtwork({
+              excludeId: activeVaultArtworkRef.current?.meta.id ?? null,
+              markUsed: true,
+            });
+            if (uploadSeqRef.current !== uploadSeq) {
+              if (nextVault) URL.revokeObjectURL(nextVault.objectUrl);
+              return;
+            }
+            if (nextVault) {
+              applyActiveVaultArtwork(nextVault);
+              const nextStats = await getVaultStats();
+              if (uploadSeqRef.current === uploadSeq) {
+                vaultStatsRef.current = nextStats;
+                setVaultStats(nextStats);
+              }
+            }
+          } catch {
+            // Fall back gracefully if IndexedDB read fails
+          }
         }
 
         await syncAutoVisuals(baseName, nextSettings, 0);
@@ -549,7 +814,7 @@ export default function App() {
         );
       }
     },
-    [showBanner, startRenderJob, syncAutoVisuals]
+    [applyActiveVaultArtwork, showBanner, startRenderJob, syncAutoVisuals]
   );
 
   const handlePlayDemoBeat = useCallback(async () => {
@@ -587,12 +852,17 @@ export default function App() {
 
       const analysis = await engine.analyzeStyle('Mahakal Tandav Demo');
       if (uploadSeqRef.current !== uploadSeq) return;
+      audioAnalysisRef.current = analysis;
       const stylePreset = MOOD_PRESETS[analysis.presetId];
 
-      const matchedSceneId = matchDivineScene({
-        topic: mainTopicRef.current,
+      const dnaResult = computeSongVisualDNA({
+        topic: mainTopicRef.current || 'Mahakal Tandav Demo',
         filename: 'Mahakal Tandav Demo',
         style: analysis.style,
+        analysis,
+        assetPack: assetPackRef.current,
+        recordHistory: true,
+        forceSalt: themeSaltRef.current,
       });
 
       const nextSettings: StudioSettings = {
@@ -601,8 +871,10 @@ export default function App() {
         presetId: stylePreset.id,
         resolvedSceneId:
           settingsRef.current.sceneMode === 'auto'
-            ? matchedSceneId
+            ? dnaResult.primarySceneId
             : settingsRef.current.sceneMode,
+        customPalette: dnaResult.dna.palette,
+        visualDna: dnaResult.dna,
         visualizerStyle: analysis.visualizerStyle,
       };
       settingsRef.current = nextSettings;
@@ -610,20 +882,44 @@ export default function App() {
       setDetectedStyle(analysis.style);
       detectedStyleRef.current = analysis.style;
       setAudioAnalysis(analysis);
+      setAutoEmblemLabel(dnaResult.dna.emblemLabel);
       setAutoSeoSignal((n) => n + 1);
-      if (assetPackRef.current && assetPackAutoMatchRef.current) {
-        const matched = assetPackRef.current.matchAssetForSong(
+      if (assetPackRef.current && assetPackAutoMatchRef.current && dnaResult.assetPackSelection) {
+        assetPackSelectionRef.current = dnaResult.assetPackSelection;
+        setAssetPackSelection(dnaResult.assetPackSelection);
+        visualizerRef.current?.setAssetPack(assetPackRef.current, dnaResult.assetPackSelection);
+      }
+      if (artworkStudioRef.current && artworkAutoMatchRef.current) {
+        const picked = pickAndRecordUniqueArtwork(
+          artworkStudioRef.current,
           mainTopicRef.current || 'Mahakal Tandav Demo',
           analysis.style
         );
-        const nextSel: ShivaAssetSelection = {
-          emblemId: matched.emblem.id,
-          backgroundId: matched.background.id,
-          particleId: matched.particle.id,
-        };
-        assetPackSelectionRef.current = nextSel;
-        setAssetPackSelection(nextSel);
-        visualizerRef.current?.setAssetPack(assetPackRef.current, nextSel);
+        activeArtworkRef.current = picked;
+        setActiveArtwork(picked);
+        visualizerRef.current?.setArtworkStudio(artworkStudioRef.current, picked);
+      }
+      if (vaultStatsRef.current.totalCount > 0 && vaultAutoPickRef.current) {
+        try {
+          const nextVault = await pickLeastUsedVaultArtwork({
+            excludeId: activeVaultArtworkRef.current?.meta.id ?? null,
+            markUsed: true,
+          });
+          if (uploadSeqRef.current !== uploadSeq) {
+            if (nextVault) URL.revokeObjectURL(nextVault.objectUrl);
+            return;
+          }
+          if (nextVault) {
+            applyActiveVaultArtwork(nextVault);
+            const nextStats = await getVaultStats();
+            if (uploadSeqRef.current === uploadSeq) {
+              vaultStatsRef.current = nextStats;
+              setVaultStats(nextStats);
+            }
+          }
+        } catch {
+          // Ignore vault error during demo mode
+        }
       }
       void syncAutoVisuals('Mahakal Tandav Demo', nextSettings, themeSaltRef.current);
     } catch (err) {
@@ -632,7 +928,7 @@ export default function App() {
         err instanceof Error ? err.message : 'Could not start Web Audio synthesizer.'
       );
     }
-  }, [showBanner, syncAutoVisuals]);
+  }, [applyActiveVaultArtwork, showBanner, syncAutoVisuals]);
 
   const handleAddCustomBackgrounds = useCallback(
     async (files: FileList | File[]) => {
@@ -712,7 +1008,7 @@ export default function App() {
       img.onload = () => {
         manualEmblemRef.current = true;
         emblemImageRef.current = img;
-        visualizer.setEmblemImage(img);
+        visualizer.setEmblemImage(img, true);
         setEmblemFileName(file.name);
       };
       img.onerror = () => {
@@ -728,7 +1024,7 @@ export default function App() {
   const handleClearEmblem = useCallback(() => {
     manualEmblemRef.current = false;
     emblemImageRef.current = null;
-    visualizerRef.current?.setEmblemImage(null);
+    visualizerRef.current?.setEmblemImage(null, false);
     if (emblemUrlRef.current) {
       URL.revokeObjectURL(emblemUrlRef.current);
       emblemUrlRef.current = null;
@@ -740,10 +1036,27 @@ export default function App() {
   const handleSelectPreset = useCallback(
     (presetId: MoodPresetId) => {
       const preset = MOOD_PRESETS[presetId];
+      const existingDna = settingsRef.current.visualDna;
+      const updatedDna: VisualDNA | null = existingDna
+        ? {
+            ...existingDna,
+            mandalaFrame: MOTIF_TO_MANDALA[preset.defaultGeometry],
+            visualizerGenreMode: 'vajra-bars',
+            palette: {
+              themeLabel: preset.name,
+              primaryColor: preset.primaryColor,
+              secondaryColor: preset.secondaryColor,
+              accentColor: preset.accentColor,
+              bgGradientTop: preset.bgGradientTop,
+              bgGradientBottom: preset.bgGradientBottom,
+            },
+          }
+        : null;
       const nextSettings: StudioSettings = {
         ...settingsRef.current,
         presetId,
         customPalette: null,
+        visualDna: updatedDna,
         geometryMotif: preset.defaultGeometry,
         bassPulseIntensity: preset.defaultBassPulse,
         particleDensity: preset.defaultParticleDensity,
@@ -765,20 +1078,67 @@ export default function App() {
       durationRef.current,
       themeSaltRef.current
     );
+    const dnaResult = computeSongVisualDNA({
+      topic: mainTopicRef.current || activeTitle,
+      filename: audioFileNameRef.current || activeTitle,
+      style: detectedStyleRef.current,
+      analysis: audioAnalysisRef.current,
+      assetPack: assetPackRef.current,
+      recordHistory: true,
+      forceSalt: themeSaltRef.current,
+    });
+
     const nextSettings: StudioSettings = {
       ...settingsRef.current,
       ...nextTheme,
+      resolvedSceneId:
+        settingsRef.current.sceneMode === 'auto'
+          ? dnaResult.primarySceneId
+          : settingsRef.current.sceneMode,
+      customPalette: dnaResult.dna.palette,
+      visualDna: dnaResult.dna,
     };
     settingsRef.current = nextSettings;
     setSettings(nextSettings);
+    setAutoEmblemLabel(dnaResult.dna.emblemLabel);
+    if (assetPackRef.current && dnaResult.assetPackSelection) {
+      assetPackSelectionRef.current = dnaResult.assetPackSelection;
+      setAssetPackSelection(dnaResult.assetPackSelection);
+      visualizerRef.current?.setAssetPack(assetPackRef.current, dnaResult.assetPackSelection);
+    }
+    if (artworkStudioRef.current) {
+      const picked = pickAndRecordUniqueArtwork(
+        artworkStudioRef.current,
+        mainTopicRef.current || activeTitle,
+        detectedStyleRef.current
+      );
+      activeArtworkRef.current = picked;
+      setActiveArtwork(picked);
+      visualizerRef.current?.setArtworkStudio(artworkStudioRef.current, picked);
+    }
     void syncAutoVisuals(activeTitle, nextSettings, themeSaltRef.current);
   }, [syncAutoVisuals]);
 
   const handleUpdateSettings = useCallback(
     (patch: Partial<StudioSettings>) => {
+      let nextVisualDna = settingsRef.current.visualDna ?? null;
+      if (nextVisualDna && (patch.geometryMotif !== undefined || patch.visualizerStyle !== undefined)) {
+        nextVisualDna = {
+          ...nextVisualDna,
+          ...(patch.geometryMotif !== undefined
+            ? { mandalaFrame: MOTIF_TO_MANDALA[patch.geometryMotif] }
+            : {}),
+          ...(patch.visualizerStyle !== undefined
+            ? { visualizerGenreMode: 'vajra-bars' as const }
+            : {}),
+        };
+      }
       const nextSettings: StudioSettings = {
         ...settingsRef.current,
         ...patch,
+        ...(nextVisualDna !== (settingsRef.current.visualDna ?? null)
+          ? { visualDna: nextVisualDna }
+          : {}),
       };
       settingsRef.current = nextSettings;
       setSettings(nextSettings);
@@ -863,20 +1223,24 @@ export default function App() {
       detectedStyleRef.current = style;
       const mapped = getPresetForShivaStyle(style);
       const preset = MOOD_PRESETS[mapped.presetId] ?? MOOD_PRESETS['tandav-fire'];
-      const matchedSceneId = matchDivineScene({
-        topic: mainTopicRef.current,
-        filename: audioFileNameRef.current,
+      const dnaResult = computeSongVisualDNA({
+        topic: mainTopicRef.current || songBaseNameRef.current,
+        filename: audioFileNameRef.current || songBaseNameRef.current,
         style,
-        preferStyle: true,
+        analysis: audioAnalysisRef.current,
+        assetPack: assetPackRef.current,
+        recordHistory: false,
+        forceSalt: themeSaltRef.current,
       });
       const nextSettings: StudioSettings = {
         ...settingsRef.current,
         presetId: preset.id,
         resolvedSceneId:
           settingsRef.current.sceneMode === 'auto'
-            ? matchedSceneId
+            ? dnaResult.primarySceneId
             : settingsRef.current.sceneMode,
-        customPalette: null,
+        customPalette: dnaResult.dna.palette,
+        visualDna: dnaResult.dna,
         geometryMotif: preset.defaultGeometry,
         bassPulseIntensity: preset.defaultBassPulse,
         particleDensity: preset.defaultParticleDensity,
@@ -885,19 +1249,21 @@ export default function App() {
       };
       settingsRef.current = nextSettings;
       setSettings(nextSettings);
-      if (assetPackRef.current && assetPackAutoMatchRef.current) {
-        const matched = assetPackRef.current.matchAssetForSong(
+      setAutoEmblemLabel(dnaResult.dna.emblemLabel);
+      if (assetPackRef.current && assetPackAutoMatchRef.current && dnaResult.assetPackSelection) {
+        assetPackSelectionRef.current = dnaResult.assetPackSelection;
+        setAssetPackSelection(dnaResult.assetPackSelection);
+        visualizerRef.current?.setAssetPack(assetPackRef.current, dnaResult.assetPackSelection);
+      }
+      if (artworkStudioRef.current && artworkAutoMatchRef.current) {
+        const picked = pickAndRecordUniqueArtwork(
+          artworkStudioRef.current,
           mainTopicRef.current || songBaseNameRef.current,
           style
         );
-        const nextSel: ShivaAssetSelection = {
-          emblemId: matched.emblem.id,
-          backgroundId: matched.background.id,
-          particleId: matched.particle.id,
-        };
-        assetPackSelectionRef.current = nextSel;
-        setAssetPackSelection(nextSel);
-        visualizerRef.current?.setAssetPack(assetPackRef.current, nextSel);
+        activeArtworkRef.current = picked;
+        setActiveArtwork(picked);
+        visualizerRef.current?.setArtworkStudio(artworkStudioRef.current, picked);
       }
       void syncAutoVisuals(songBaseNameRef.current, nextSettings, themeSaltRef.current);
     },
@@ -906,40 +1272,57 @@ export default function App() {
 
   const handleMainTopicChange = useCallback((topic: string) => {
     mainTopicRef.current = topic;
-    if (settingsRef.current.sceneMode === 'auto') {
-      const matchedSceneId = matchDivineScene({
-        topic,
-        filename: audioFileNameRef.current,
-        style: detectedStyleRef.current,
-      });
-      if (settingsRef.current.resolvedSceneId !== matchedSceneId) {
-        const nextSettings: StudioSettings = {
-          ...settingsRef.current,
-          resolvedSceneId: matchedSceneId,
-        };
-        settingsRef.current = nextSettings;
-        setSettings(nextSettings);
-      }
+    const dnaResult = computeSongVisualDNA({
+      topic: topic || songBaseNameRef.current,
+      filename: audioFileNameRef.current || songBaseNameRef.current,
+      style: detectedStyleRef.current,
+      analysis: audioAnalysisRef.current,
+      assetPack: assetPackRef.current,
+      recordHistory: false,
+      forceSalt: themeSaltRef.current,
+    });
+    const nextSettings: StudioSettings = {
+      ...settingsRef.current,
+      resolvedSceneId:
+        settingsRef.current.sceneMode === 'auto'
+          ? dnaResult.primarySceneId
+          : settingsRef.current.sceneMode,
+      customPalette: dnaResult.dna.palette,
+      visualDna: dnaResult.dna,
+    };
+    settingsRef.current = nextSettings;
+    setSettings(nextSettings);
+    setAutoEmblemLabel(dnaResult.dna.emblemLabel);
+    if (assetPackRef.current && assetPackAutoMatchRef.current && dnaResult.assetPackSelection) {
+      assetPackSelectionRef.current = dnaResult.assetPackSelection;
+      setAssetPackSelection(dnaResult.assetPackSelection);
+      visualizerRef.current?.setAssetPack(assetPackRef.current, dnaResult.assetPackSelection);
     }
-    if (assetPackRef.current && assetPackAutoMatchRef.current) {
-      const matched = assetPackRef.current.matchAssetForSong(
-        topic || songBaseNameRef.current,
-        detectedStyleRef.current
-      );
-      const nextSel: ShivaAssetSelection = {
-        emblemId: matched.emblem.id,
-        backgroundId: matched.background.id,
-        particleId: matched.particle.id,
-      };
-      assetPackSelectionRef.current = nextSel;
-      setAssetPackSelection(nextSel);
-      visualizerRef.current?.setAssetPack(assetPackRef.current, nextSel);
+
+    if (topicArtworkDebounceRef.current !== null) {
+      window.clearTimeout(topicArtworkDebounceRef.current);
+      topicArtworkDebounceRef.current = null;
+    }
+    if (artworkStudioRef.current && artworkAutoMatchRef.current) {
+      topicArtworkDebounceRef.current = window.setTimeout(() => {
+        topicArtworkDebounceRef.current = null;
+        if (!artworkStudioRef.current || !artworkAutoMatchRef.current) return;
+        const picked = pickAndRecordUniqueArtwork(
+          artworkStudioRef.current,
+          topic || songBaseNameRef.current,
+          detectedStyleRef.current
+        );
+        activeArtworkRef.current = picked;
+        setActiveArtwork(picked);
+        visualizerRef.current?.setArtworkStudio(artworkStudioRef.current, picked);
+      }, 420);
     }
   }, []);
 
   const handleLoadAssetPackHtml = useCallback(
     async (file: File) => {
       try {
+        setStatusBanner(null);
         const htmlContent = await file.text();
         const { engine: packEngine, destroy } = await loadShivaAssetPackFromHtml(htmlContent);
         assetPackDestroyRef.current?.();
@@ -1037,6 +1420,255 @@ export default function App() {
     visualizerRef.current?.setAssetPack(pack, sel);
   }, []);
 
+  const handleLoadArtworkStudioHtml = useCallback(
+    async (file: File) => {
+      try {
+        setStatusBanner(null);
+        const htmlContent = await file.text();
+        const { engine: studioEngine, destroy } =
+          await loadShivaArtworkStudioFromHtml(htmlContent);
+        artworkStudioDestroyRef.current?.();
+        artworkStudioDestroyRef.current = destroy;
+        artworkStudioRef.current = studioEngine;
+        artworkStudioNameRef.current = file.name;
+        saveArtworkStudioToStorage(htmlContent, file.name);
+
+        setArtworkStudio(studioEngine);
+        setArtworkStudioName(file.name);
+        artworkAutoMatchRef.current = true;
+        setArtworkAutoMatch(true);
+
+        const picked = pickAndRecordUniqueArtwork(
+          studioEngine,
+          mainTopicRef.current || songBaseNameRef.current,
+          detectedStyleRef.current
+        );
+        activeArtworkRef.current = picked;
+        setActiveArtwork(picked);
+        visualizerRef.current?.setArtworkStudio(studioEngine, picked);
+        showBanner(
+          'success',
+          `Loaded ${file.name} (${studioEngine.totalArtworks.toLocaleString()} Shiva artworks)`
+        );
+      } catch (err) {
+        showBanner(
+          'error',
+          err instanceof Error
+            ? err.message
+            : 'Failed to load Shiva 1,200 Artworks HTML.'
+        );
+      }
+    },
+    [showBanner]
+  );
+
+  const handleClearArtworkStudio = useCallback(() => {
+    artworkStudioDestroyRef.current?.();
+    artworkStudioDestroyRef.current = null;
+    artworkStudioRef.current = null;
+    artworkStudioNameRef.current = null;
+    activeArtworkRef.current = null;
+    clearSavedArtworkStudio();
+    setArtworkStudio(null);
+    setArtworkStudioName(null);
+    setActiveArtwork(null);
+    visualizerRef.current?.setArtworkStudio(null, null);
+    showBanner('success', 'Unloaded Shiva 1,200 Artworks Studio');
+  }, [showBanner]);
+
+  const handleSelectArtworkItem = useCallback((artwork: ShivaArtworkItem) => {
+    artworkAutoMatchRef.current = false;
+    setArtworkAutoMatch(false);
+    activeArtworkRef.current = artwork;
+    setActiveArtwork(artwork);
+    visualizerRef.current?.setArtworkStudio(artworkStudioRef.current, artwork);
+  }, []);
+
+  const handleToggleArtworkAutoMatch = useCallback((enabled: boolean) => {
+    artworkAutoMatchRef.current = enabled;
+    setArtworkAutoMatch(enabled);
+    if (enabled && artworkStudioRef.current) {
+      const picked = pickAndRecordUniqueArtwork(
+        artworkStudioRef.current,
+        mainTopicRef.current || songBaseNameRef.current,
+        detectedStyleRef.current
+      );
+      activeArtworkRef.current = picked;
+      setActiveArtwork(picked);
+      visualizerRef.current?.setArtworkStudio(artworkStudioRef.current, picked);
+    }
+  }, []);
+
+  const handlePickUniqueArtwork = useCallback(() => {
+    const studio = artworkStudioRef.current || SHIVA_1200_ENGINE;
+    const picked = pickAndRecordUniqueArtwork(
+      studio,
+      mainTopicRef.current || songBaseNameRef.current,
+      detectedStyleRef.current
+    );
+    activeArtworkRef.current = picked;
+    setActiveArtwork(picked);
+    visualizerRef.current?.setArtworkStudio(studio, picked);
+  }, []);
+
+  const handlePrev1200Artwork = useCallback(() => {
+    const studio = artworkStudioRef.current || SHIVA_1200_ENGINE;
+    const curIndex = activeArtworkRef.current ? activeArtworkRef.current.index - 1 : 0;
+    const nextIdx = (curIndex - 1 + studio.catalog.length) % studio.catalog.length;
+    const picked = studio.getArtworkByIndex(nextIdx);
+    activeArtworkRef.current = picked;
+    setActiveArtwork(picked);
+    visualizerRef.current?.setArtworkStudio(studio, picked);
+  }, []);
+
+  const handleNext1200Artwork = useCallback(() => {
+    const studio = artworkStudioRef.current || SHIVA_1200_ENGINE;
+    const curIndex = activeArtworkRef.current ? activeArtworkRef.current.index - 1 : 0;
+    const nextIdx = (curIndex + 1) % studio.catalog.length;
+    const picked = studio.getArtworkByIndex(nextIdx);
+    activeArtworkRef.current = picked;
+    setActiveArtwork(picked);
+    visualizerRef.current?.setArtworkStudio(studio, picked);
+  }, []);
+
+  const handleSelectArchetype1200 = useCallback((archetypeId: string) => {
+    const studio = artworkStudioRef.current || SHIVA_1200_ENGINE;
+    const found = studio.catalog.find((item) => item.archetype.id === archetypeId);
+    if (found) {
+      activeArtworkRef.current = found;
+      setActiveArtwork(found);
+      visualizerRef.current?.setArtworkStudio(studio, found);
+    }
+  }, []);
+
+  const handleToggleEnableIntro = useCallback(() => {
+    setEnableIntro((prev) => {
+      const next = !prev;
+      enableIntroRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const handleToggleEnableOutro = useCallback(() => {
+    setEnableOutro((prev) => {
+      const next = !prev;
+      enableOutroRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const handleTogglePreviewIntro = useCallback(() => {
+    setIsPreviewingIntro((prev) => {
+      const next = !prev;
+      isPreviewingIntroRef.current = next;
+      if (next) {
+        introPreviewStartRef.current = performance.now();
+        setIsPreviewingOutro(false);
+        isPreviewingOutroRef.current = false;
+      }
+      return next;
+    });
+  }, []);
+
+  const handleTogglePreviewOutro = useCallback(() => {
+    setIsPreviewingOutro((prev) => {
+      const next = !prev;
+      isPreviewingOutroRef.current = next;
+      if (next) {
+        outroPreviewStartRef.current = performance.now();
+        setIsPreviewingIntro(false);
+        isPreviewingIntroRef.current = false;
+      }
+      return next;
+    });
+  }, []);
+
+  const handleShuffleThumbnailDesign = useCallback(() => {
+    handleShuffleSongTheme();
+  }, [handleShuffleSongTheme]);
+
+  const handleUploadVaultImages = useCallback(
+    async (files: FileList | File[]) => {
+      const list = Array.from(files);
+      if (list.length === 0) return;
+
+      setVaultUploadProgress({ processed: 0, total: list.length });
+      try {
+        const { addedCount, stats } = await addImagesToVault(list, (processed, total) => {
+          setVaultUploadProgress({ processed, total });
+        });
+        vaultStatsRef.current = stats;
+        setVaultStats(stats);
+
+        if (addedCount === 0) {
+          showBanner('error', 'No valid JPG, PNG, or WebP images found to add to vault.');
+          return;
+        }
+
+        const picked = await pickLeastUsedVaultArtwork({ markUsed: false });
+        if (picked) {
+          applyActiveVaultArtwork(picked);
+        }
+
+        showBanner(
+          'success',
+          `Added ${addedCount} Shiva artwork${addedCount > 1 ? 's' : ''} to Vault (${stats.totalCount} Total · ${stats.unusedCount} Unused)`
+        );
+      } catch (err) {
+        showBanner(
+          'error',
+          err instanceof Error ? err.message : 'Failed to store artworks in IndexedDB vault.'
+        );
+      } finally {
+        setVaultUploadProgress(null);
+      }
+    },
+    [applyActiveVaultArtwork, showBanner]
+  );
+
+  const handleShuffleVaultArtwork = useCallback(async () => {
+    try {
+      const picked = await pickLeastUsedVaultArtwork({
+        excludeId: activeVaultArtworkRef.current?.meta.id ?? null,
+        markUsed: false,
+      });
+      if (picked) {
+        applyActiveVaultArtwork(picked);
+      }
+    } catch (err) {
+      showBanner(
+        'error',
+        err instanceof Error ? err.message : 'Unable to load another artwork from Vault.'
+      );
+    }
+  }, [applyActiveVaultArtwork, showBanner]);
+
+  const handleClearArtVault = useCallback(async () => {
+    try {
+      await clearArtVault();
+      applyActiveVaultArtwork(null);
+      const emptyStats = { totalCount: 0, unusedCount: 0 };
+      vaultStatsRef.current = emptyStats;
+      setVaultStats(emptyStats);
+      showBanner('success', 'Cleared Shiva Art Vault');
+    } catch (err) {
+      showBanner(
+        'error',
+        err instanceof Error ? err.message : 'Failed to clear Shiva Art Vault.'
+      );
+    }
+  }, [applyActiveVaultArtwork, showBanner]);
+
+  const handleToggleVaultAutoPick = useCallback((enabled: boolean) => {
+    vaultAutoPickRef.current = enabled;
+    setVaultAutoPick(enabled);
+    try {
+      localStorage.setItem(VAULT_AUTO_PICK_STORAGE_KEY, String(enabled));
+    } catch {
+      // Ignore storage error
+    }
+  }, []);
+
   const handleSelectSceneMode = useCallback((mode: DivineSceneMode) => {
     const resolvedSceneId =
       mode === 'auto'
@@ -1068,19 +1700,24 @@ export default function App() {
     (setup: AiSetupResponse) => {
       const preset = MOOD_PRESETS[setup.presetId] ?? MOOD_PRESETS['tandav-fire'];
       const activeStyle = setup.detectedStyle ?? detectedStyleRef.current;
-      const matchedSceneId = matchDivineScene({
+      const dnaResult = computeSongVisualDNA({
         topic: mainTopicRef.current || setup.trackTitle,
-        filename: audioFileNameRef.current,
+        filename: audioFileNameRef.current || setup.trackTitle,
         style: activeStyle,
+        analysis: audioAnalysisRef.current,
+        assetPack: assetPackRef.current,
+        recordHistory: false,
+        forceSalt: themeSaltRef.current,
       });
       const nextSettings: StudioSettings = {
         ...settingsRef.current,
         presetId: preset.id,
         resolvedSceneId:
           settingsRef.current.sceneMode === 'auto'
-            ? matchedSceneId
+            ? dnaResult.primarySceneId
             : settingsRef.current.sceneMode,
-        customPalette: null,
+        customPalette: dnaResult.dna.palette,
+        visualDna: dnaResult.dna,
         geometryMotif: preset.defaultGeometry,
         bassPulseIntensity: preset.defaultBassPulse,
         particleDensity: preset.defaultParticleDensity,
@@ -1091,19 +1728,21 @@ export default function App() {
       songBaseNameRef.current = setup.trackTitle;
       settingsRef.current = nextSettings;
       setSettings(nextSettings);
-      if (assetPackRef.current && assetPackAutoMatchRef.current) {
-        const matched = assetPackRef.current.matchAssetForSong(
+      setAutoEmblemLabel(dnaResult.dna.emblemLabel);
+      if (assetPackRef.current && assetPackAutoMatchRef.current && dnaResult.assetPackSelection) {
+        assetPackSelectionRef.current = dnaResult.assetPackSelection;
+        setAssetPackSelection(dnaResult.assetPackSelection);
+        visualizerRef.current?.setAssetPack(assetPackRef.current, dnaResult.assetPackSelection);
+      }
+      if (artworkStudioRef.current && artworkAutoMatchRef.current) {
+        const picked = pickAndRecordUniqueArtwork(
+          artworkStudioRef.current,
           mainTopicRef.current || setup.trackTitle,
           activeStyle
         );
-        const sel: ShivaAssetSelection = {
-          emblemId: matched.emblem.id,
-          backgroundId: matched.background.id,
-          particleId: matched.particle.id,
-        };
-        assetPackSelectionRef.current = sel;
-        setAssetPackSelection(sel);
-        visualizerRef.current?.setAssetPack(assetPackRef.current, sel);
+        activeArtworkRef.current = picked;
+        setActiveArtwork(picked);
+        visualizerRef.current?.setArtworkStudio(artworkStudioRef.current, picked);
       }
       void syncAutoVisuals(setup.trackTitle, nextSettings, themeSaltRef.current);
     },
@@ -1135,7 +1774,16 @@ export default function App() {
         (f) => /\.(html?)$/i.test(f.name) || f.type === 'text/html'
       );
       if (htmlFile) {
-        void handleLoadAssetPackHtml(htmlFile);
+        void htmlFile.text().then((content) => {
+          if (
+            content.includes('shiva-1200-artworks-engine') ||
+            content.includes('SHIVA_ARTWORK_STUDIO')
+          ) {
+            void handleLoadArtworkStudioHtml(htmlFile);
+          } else {
+            void handleLoadAssetPackHtml(htmlFile);
+          }
+        });
         return;
       }
 
@@ -1147,12 +1795,17 @@ export default function App() {
 
       void handleAudioUpload(files[0]);
     },
-    [handleAddCustomBackgrounds, handleAudioUpload, handleLoadAssetPackHtml]
+    [
+      handleAddCustomBackgrounds,
+      handleAudioUpload,
+      handleLoadArtworkStudioHtml,
+      handleLoadAssetPackHtml,
+    ]
   );
 
   const hasAudio = Boolean(audioFileName) || isDemoMode;
-  const activePreset = MOOD_PRESETS[settings.presetId];
-  const activeThemeLabel = settings.customPalette?.themeLabel || activePreset.name;
+  const activePreset = MOOD_PRESETS[settings.presetId] || MOOD_PRESETS['tandav-fire'];
+  const activeThemeLabel = settings.customPalette?.themeLabel ?? activeArtwork?.title ?? activePreset?.name ?? 'Mahakal Raudra Agni';
   const isFastHd = settings.exportQuality !== 'full-hd';
   const resolutionLabel =
     settings.aspectRatio === '16:9'
@@ -1352,6 +2005,14 @@ export default function App() {
           assetPackName={assetPackName}
           assetPackSelection={assetPackSelection}
           assetPackAutoMatch={assetPackAutoMatch}
+          artworkStudio={artworkStudio}
+          artworkStudioName={artworkStudioName}
+          activeArtwork={activeArtwork}
+          artworkAutoMatch={artworkAutoMatch}
+          vaultStats={vaultStats}
+          activeVaultArtwork={activeVaultArtwork}
+          vaultAutoPick={vaultAutoPick}
+          vaultUploadProgress={vaultUploadProgress}
           isExporting={isExporting}
           resetFileInputSignal={resetFileInputSignal}
           onAudioUpload={handleAudioUpload}
@@ -1361,11 +2022,20 @@ export default function App() {
           onClearCustomBackgrounds={handleClearCustomBackgrounds}
           onEmblemUpload={handleEmblemUpload}
           onClearEmblem={handleClearEmblem}
+          onUploadVaultImages={handleUploadVaultImages}
+          onShuffleVaultArtwork={handleShuffleVaultArtwork}
+          onClearArtVault={handleClearArtVault}
+          onToggleVaultAutoPick={handleToggleVaultAutoPick}
           onLoadAssetPackHtml={handleLoadAssetPackHtml}
           onClearAssetPack={handleClearAssetPack}
           onSelectAssetCombo={handleSelectAssetCombo}
           onToggleAssetPackAutoMatch={handleToggleAssetPackAutoMatch}
           onRandomAssetCombo={handleRandomAssetCombo}
+          onLoadArtworkStudioHtml={handleLoadArtworkStudioHtml}
+          onClearArtworkStudio={handleClearArtworkStudio}
+          onSelectArtworkItem={handleSelectArtworkItem}
+          onToggleArtworkAutoMatch={handleToggleArtworkAutoMatch}
+          onPickUniqueArtwork={handlePickUniqueArtwork}
           onSelectPreset={handleSelectPreset}
           onSelectSceneMode={handleSelectSceneMode}
           onToggleAutoEvolveScenes={handleToggleAutoEvolveScenes}
@@ -1459,6 +2129,130 @@ export default function App() {
             </div>
           </div>
 
+          {/* Quick 1,200 Shiva Artworks Switcher Bar */}
+          <div className="shrink-0 px-4 py-2 bg-[#080C16] border-t border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-[#FF8C38] shrink-0">🔱 Active Shiva Art:</span>
+              <span className="text-white font-medium truncate">
+                {activeVaultArtwork
+                  ? `${activeVaultArtwork.meta.name} (${activeVaultArtwork.meta.hasDarkBg ? 'Black-BG Screen' : 'Full Frame'})`
+                  : activeArtwork
+                    ? `${activeArtwork.code} · ${activeArtwork.title} (${activeArtwork.subtitle})`
+                    : 'Meditating Golden Silhouette Shiva'}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={activeArtwork?.archetype.id || ''}
+                onChange={(e) => handleSelectArchetype1200(e.target.value)}
+                className="px-2.5 py-1 rounded-md bg-[#0A0E18] border border-white/15 text-[11px] text-white focus:outline-none focus:border-[#00F0FF] cursor-pointer"
+                aria-label="Select Shiva Archetype"
+              >
+                {SHIVA_1200_ENGINE.archetypes.map((arch) => (
+                  <option key={arch.id} value={arch.id}>
+                    {arch.name}
+                  </option>
+                ))}
+              </select>
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={handlePrev1200Artwork}
+                  className="px-2 py-1 rounded border border-white/15 bg-white/[0.05] hover:bg-white/[0.1] text-[11px] text-slate-200 transition-colors cursor-pointer"
+                  title="Previous Artwork"
+                >
+                  Prev
+                </button>
+                <button
+                  type="button"
+                  onClick={handleNext1200Artwork}
+                  className="px-2 py-1 rounded border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-medium text-white transition-colors cursor-pointer"
+                  title="Next Artwork"
+                >
+                  Next
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePickUniqueArtwork}
+                  className="px-2.5 py-1 rounded bg-[#FF6B00]/20 hover:bg-[#FF6B00]/35 border border-[#FF6B00]/45 text-[11px] font-semibold text-orange-100 flex items-center gap-1 transition-colors whitespace-nowrap cursor-pointer"
+                  title="Shuffle 1,200 Artworks"
+                >
+                  <Flame className="w-3 h-3 text-[#FF8C38]" />
+                  <span>Shuffle (1,200)</span>
+                </button>
+
+                <div className="h-4 w-px bg-white/15 mx-0.5 hidden sm:block" />
+
+                {/* Intro & Outro Toggles + Previews */}
+                <button
+                  type="button"
+                  onClick={handleToggleEnableIntro}
+                  className={`px-2 py-1 rounded text-[11px] font-medium flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
+                    enableIntro
+                      ? 'bg-cyan-500/20 border border-cyan-400/50 text-cyan-200'
+                      : 'bg-white/[0.04] border border-white/15 text-slate-400 hover:text-slate-200'
+                  }`}
+                  title="Enable or disable 2.5s Brand Intro Overlay"
+                >
+                  <span>{enableIntro ? '✓' : '○'}</span>
+                  <span>Intro (2.5s)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleToggleEnableOutro}
+                  className={`px-2 py-1 rounded text-[11px] font-medium flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
+                    enableOutro
+                      ? 'bg-amber-500/20 border border-amber-400/50 text-amber-200'
+                      : 'bg-white/[0.04] border border-white/15 text-slate-400 hover:text-slate-200'
+                  }`}
+                  title="Enable or disable 5s Animated Outro End-Screen"
+                >
+                  <span>{enableOutro ? '✓' : '○'}</span>
+                  <span>Outro (5s)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleTogglePreviewIntro}
+                  className={`px-2 py-1 rounded text-[11px] font-semibold flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
+                    isPreviewingIntro
+                      ? 'bg-cyan-500/30 border border-cyan-400 text-cyan-100 shadow-[0_0_12px_rgba(6,182,212,0.5)]'
+                      : 'border border-cyan-500/35 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-200'
+                  }`}
+                  title={
+                    isPreviewingIntro
+                      ? 'Stop Intro Preview'
+                      : 'Preview 2.5-Second Brand Intro Overlay'
+                  }
+                >
+                  <span>🔱</span>
+                  <span>{isPreviewingIntro ? 'Stop Intro' : 'Preview Intro'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleTogglePreviewOutro}
+                  className={`px-2 py-1 rounded text-[11px] font-semibold flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
+                    isPreviewingOutro
+                      ? 'bg-red-500/30 border border-red-500 text-red-200 shadow-[0_0_12px_rgba(239,68,68,0.5)]'
+                      : 'border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200'
+                  }`}
+                  title={
+                    isPreviewingOutro
+                      ? 'Stop Outro Preview'
+                      : 'Preview 5-Second Animated Outro End-Screen'
+                  }
+                >
+                  <span>🔔</span>
+                  <span>{isPreviewingOutro ? 'Stop Outro' : 'Preview Outro'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
           <TransportBar
             hasAudio={hasAudio}
             isPlaying={isPlaying}
@@ -1492,6 +2286,15 @@ export default function App() {
           resolvedSceneId={settings.resolvedSceneId}
           autoEvolveScenes={settings.autoEvolveScenes}
           customBgCount={customBgAssets.length}
+          presetId={settings.presetId}
+          assetPack={assetPack}
+          assetPackSelection={assetPackSelection}
+          artworkStudio={artworkStudio}
+          activeArtwork={activeArtwork}
+          vaultArtwork={activeVaultArtwork}
+          vaultStats={vaultStats}
+          firstCustomBgImage={customBgAssets[0]?.image ?? null}
+          visualDna={settings.visualDna ?? null}
           onClose={() => setRightPanelOpen(false)}
           onRenderVideo={handleRenderForYouTube}
           onCancelExport={handleCancelExport}
@@ -1500,6 +2303,8 @@ export default function App() {
           onAddCustomBackgrounds={handleAddCustomBackgrounds}
           onSelectSceneMode={handleSelectSceneMode}
           onToggleAutoEvolveScenes={handleToggleAutoEvolveScenes}
+          onShuffleThumbnailDesign={handleShuffleThumbnailDesign}
+          onShuffleVaultArtwork={handleShuffleVaultArtwork}
           onMainTopicChange={handleMainTopicChange}
           onSelectStyle={handleSelectMusicStyle}
           onApplyAiSetup={handleApplyAiSetup}
