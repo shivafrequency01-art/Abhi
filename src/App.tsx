@@ -21,6 +21,7 @@ import { MOOD_PRESETS } from './presets/moodPresets';
 import {
   AiSetupResponse,
   AudioStyleAnalysis,
+  BatchPreparedItemResult,
   CustomBackgroundAsset,
   DivineSceneMode,
   GeometryMotif,
@@ -44,14 +45,22 @@ import {
 } from './components/YouTubeStudioPanel';
 import { exportVideoFast } from './utils/fastVideoExporter';
 import {
+  buildLiveYouTubeTitle,
+  buildMasterDescription,
   cleanSongFilename,
   DEFAULT_SHIVA_STYLE,
+  generateProYouTubeSeo,
   generateThemeForSong,
+  SHIVA_MASTER_TAGS,
 } from './utils/songThemeGenerator';
-import { getPresetForShivaStyle } from './utils/audioStyleDetector';
+import {
+  analyzeAudioStyleFromBuffer,
+  getPresetForShivaStyle,
+} from './utils/audioStyleDetector';
 import { matchDivineScene } from './utils/divineScenes';
 import { computeSongVisualDNA } from './utils/visualDnaEngine';
 import { generateAutoCenterLogo } from './utils/autoArtAndLogoGenerator';
+import { generateShivaThumbnail } from './utils/thumbnailGenerator';
 import {
   clearSavedDivineAssetPack,
   getSavedDivineAssetPack,
@@ -1977,6 +1986,193 @@ export default function App() {
     [applyActiveVaultArtwork, drawCurrentCanvasFrame, syncAutoVisuals]
   );
 
+  const handleBatchPrepareAndRenderItem = useCallback(
+    async (options: {
+      file: File;
+      mainTopic: string;
+      userApiKey?: string;
+      signal: AbortSignal;
+      onProgress: (percent: number, stageLabel?: string) => void;
+    }): Promise<BatchPreparedItemResult> => {
+      const { file, mainTopic, userApiKey, signal, onProgress } = options;
+      const engine = audioEngineRef.current;
+      if (!engine) {
+        throw new Error('Audio engine is not initialized.');
+      }
+      if (signal.aborted) {
+        throw new Error('Batch queue stopped.');
+      }
+
+      const cleanTopic =
+        mainTopic.trim() ||
+        cleanSongFilename(file.name) ||
+        file.name.replace(/\.[^/.]+$/, '') ||
+        'Mahakal Frequency';
+
+      onProgress(2, 'Decoding audio...');
+      const audioBuffer = await engine.getExportAudioBuffer(file, signal);
+      if (signal.aborted) {
+        throw new Error('Batch queue stopped.');
+      }
+
+      onProgress(6, 'Analyzing beat & style...');
+      const analysis = await analyzeAudioStyleFromBuffer(audioBuffer, cleanTopic);
+      if (signal.aborted) {
+        throw new Error('Batch queue stopped.');
+      }
+
+      const dnaResult = computeSongVisualDNA({
+        topic: cleanTopic,
+        filename: file.name,
+        style: analysis.style,
+        analysis,
+        assetPack: assetPackRef.current,
+        recordHistory: true,
+      });
+
+      const stylePreset = MOOD_PRESETS[analysis.presetId] ?? MOOD_PRESETS['tandav-fire'];
+      const cleanViz =
+        analysis.visualizerStyle === 'both' ? 'circular' : analysis.visualizerStyle;
+
+      const studio = artworkStudioRef.current || SHIVA_1200_ENGINE;
+      let pickedVault: LoadedVaultArtwork | null = null;
+      let pickedArtwork: ShivaArtworkItem | null = activeArtworkRef.current;
+
+      if (vaultStatsRef.current.totalCount > 0) {
+        try {
+          pickedVault = await pickLeastUsedVaultArtwork({
+            excludeId: activeVaultArtworkRef.current?.meta.id ?? null,
+            markUsed: true,
+          });
+          if (signal.aborted) {
+            if (pickedVault) URL.revokeObjectURL(pickedVault.objectUrl);
+            throw new Error('Batch queue stopped.');
+          }
+          if (pickedVault) {
+            applyActiveVaultArtwork(pickedVault);
+            const nextStats = await getVaultStats().catch(() => vaultStatsRef.current);
+            vaultStatsRef.current = nextStats;
+            setVaultStats(nextStats);
+          }
+        } catch (err) {
+          if (err instanceof Error && err.message === 'Batch queue stopped.') {
+            throw err;
+          }
+          pickedVault = null;
+        }
+      }
+
+      if (!pickedVault) {
+        applyActiveVaultArtwork(null);
+        pickedArtwork = pickAndRecordUniqueArtwork(studio, cleanTopic, analysis.style);
+        activeArtworkRef.current = pickedArtwork;
+        setActiveArtwork(pickedArtwork);
+        visualizerRef.current?.setArtworkStudio(studio, pickedArtwork);
+      }
+
+      const itemAssetSelection: ShivaAssetSelection | null =
+        assetPackRef.current && dnaResult.assetPackSelection
+          ? dnaResult.assetPackSelection
+          : assetPackSelectionRef.current;
+
+      const resolvedScene =
+        settingsRef.current.sceneMode === 'auto'
+          ? dnaResult.primarySceneId
+          : settingsRef.current.sceneMode;
+
+      const itemSettings: StudioSettings = {
+        ...settingsRef.current,
+        presetId: stylePreset.id,
+        resolvedSceneId: resolvedScene,
+        customPalette: dnaResult.dna.palette,
+        visualDna: dnaResult.dna,
+        geometryMotif: stylePreset.defaultGeometry,
+        bassPulseIntensity: stylePreset.defaultBassPulse,
+        particleDensity: stylePreset.defaultParticleDensity,
+        glowStrength: stylePreset.defaultGlowStrength,
+        visualizerStyle: cleanViz,
+        trackTitle: cleanTopic.toUpperCase().slice(0, 48),
+      };
+
+      let seoTitle = buildLiveYouTubeTitle(cleanTopic, analysis.style);
+      let seoDescription = buildMasterDescription(seoTitle);
+      let seoTags = [...SHIVA_MASTER_TAGS];
+
+      onProgress(8, 'Generating SEO & 1280×720 thumbnail...');
+      try {
+        const aiSeo = await generateProYouTubeSeo({
+          topic: cleanTopic,
+          style: analysis.style,
+          userApiKey,
+        });
+        if (aiSeo.youtubeTitle?.trim()) seoTitle = aiSeo.youtubeTitle.trim();
+        if (aiSeo.youtubeDescription?.trim()) seoDescription = aiSeo.youtubeDescription.trim();
+        if (aiSeo.youtubeTags && aiSeo.youtubeTags.length > 0) {
+          seoTags = aiSeo.youtubeTags;
+        }
+      } catch {
+        // Fallback to deterministic SHIVA FREQUENCY master SEO when offline or API key omitted
+      }
+
+      if (signal.aborted) {
+        throw new Error('Batch queue stopped.');
+      }
+
+      const thumbResult = await generateShivaThumbnail({
+        mainTopic: cleanTopic,
+        detectedStyle: analysis.style,
+        assetSelection: itemAssetSelection,
+        assetPack: assetPackRef.current,
+        artworkStudio: studio,
+        activeArtwork: pickedArtwork,
+        vaultArtwork: pickedVault,
+        customBgImage: customBgAssetsRef.current[0]?.image ?? null,
+        resolvedSceneId: resolvedScene,
+        presetId: stylePreset.id,
+        visualDna: dnaResult.dna,
+      });
+
+      if (signal.aborted) {
+        throw new Error('Batch queue stopped.');
+      }
+
+      onProgress(10, 'Rendering video frames...');
+      const exported = await exportVideoFast({
+        audioBuffer,
+        settings: itemSettings,
+        customBgImages: customBgAssetsRef.current.map((a) => a.image),
+        emblemImage: emblemImageRef.current,
+        assetPack: assetPackRef.current,
+        assetPackSelection: itemAssetSelection,
+        artworkStudio: studio,
+        activeArtwork: pickedArtwork,
+        vaultArtwork: pickedVault,
+        mainTopic: cleanTopic,
+        enableIntro: enableIntroRef.current,
+        enableOutro: enableOutroRef.current,
+        onProgress: (pct) => {
+          const scaled = Math.min(99, Math.max(10, Math.round(10 + pct * 0.9)));
+          onProgress(scaled, `Rendering ${pct}%`);
+        },
+        signal,
+      });
+
+      return {
+        videoBlob: exported.blob,
+        videoBlobUrl: exported.blobUrl,
+        filename: exported.filename,
+        thumbnailBlob: thumbResult.blob,
+        seo: {
+          title: seoTitle,
+          description: seoDescription,
+          tags: seoTags,
+        },
+        detectedStyle: analysis.style,
+      };
+    },
+    [applyActiveVaultArtwork]
+  );
+
   const handleOpenAiModal = useCallback(() => {
     setRightPanelOpen(true);
   }, []);
@@ -2518,6 +2714,7 @@ export default function App() {
           onMainTopicChange={handleMainTopicChange}
           onSelectStyle={handleSelectMusicStyle}
           onApplyAiSetup={handleApplyAiSetup}
+          onBatchPrepareAndRenderItem={handleBatchPrepareAndRenderItem}
           onNotify={showBanner}
         />
       </div>

@@ -312,3 +312,42 @@ export interface AiSetupResponse {
   hashtags: string[];
   youtubeTags?: string[];
 }
+
+export type BatchScheduleInterval = '1d' | '2d' | '12h';
+
+export type BatchQueueItemStatus =
+  | 'pending'
+  | 'rendering'
+  | 'uploading'
+  | 'scheduled'
+  | 'error';
+
+export interface BatchQueueItem {
+  id: string;
+  file: File;
+  fileName: string;
+  fileSizeBytes: number;
+  mainTopic: string;
+  scheduledAt: number; // Unix ms
+  status: BatchQueueItemStatus;
+  progress: number;
+  stageLabel?: string;
+  errorMessage?: string;
+  videoId?: string;
+  studioUrl?: string;
+  watchUrl?: string;
+}
+
+export interface BatchPreparedItemResult {
+  videoBlob: Blob;
+  videoBlobUrl: string;
+  filename: string;
+  thumbnailBlob: Blob;
+  seo: {
+    title: string;
+    description: string;
+    tags: string[];
+  };
+  detectedStyle: ShivaMusicStyle;
+}
+

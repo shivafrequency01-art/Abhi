@@ -253,6 +253,36 @@ export function parseAndApplyConnectionCode(rawCode: string): {
   return { accessToken, channelTitle };
 }
 
+export class YouTubeQuotaExceededError extends Error {
+  readonly isQuotaExceeded = true;
+  constructor(
+    message = 'Daily YouTube API quota reached. Remaining tracks are saved—resume tomorrow.'
+  ) {
+    super(message);
+    this.name = 'YouTubeQuotaExceededError';
+  }
+}
+
+export function isYouTubeQuotaError(err: unknown): boolean {
+  if (!err) return false;
+  if (err instanceof YouTubeQuotaExceededError) return true;
+  if (typeof err === 'object' && 'isQuotaExceeded' in err && (err as { isQuotaExceeded?: boolean }).isQuotaExceeded) {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return /quotaExceeded|dailyLimitExceeded|exceeded your.*quota/i.test(msg);
+}
+
+function hasQuotaReason(errJson: any, messageText: string): boolean {
+  const reasons: string[] = Array.isArray(errJson?.error?.errors)
+    ? errJson.error.errors.map((e: any) => String(e?.reason || ''))
+    : [];
+  if (reasons.some((r) => /quotaExceeded|dailyLimitExceeded|uploadLimitExceeded/i.test(r))) {
+    return true;
+  }
+  return /quotaExceeded|dailyLimitExceeded|exceeded your.*quota|quota/i.test(messageText);
+}
+
 export async function uploadVideoToYouTube(options: {
   accessToken: string;
   videoBlob: Blob;
@@ -260,9 +290,11 @@ export async function uploadVideoToYouTube(options: {
   description: string;
   tags: string[];
   privacyStatus: YouTubePrivacyStatus;
+  publishAt?: string;
   categoryId: string;
   locationDescription?: string;
   location?: { latitude: number; longitude: number };
+  signal?: AbortSignal;
   onProgress: (percent: number) => void;
 }): Promise<{ videoId: string; studioUrl: string; watchUrl: string }> {
   const {
@@ -272,9 +304,11 @@ export async function uploadVideoToYouTube(options: {
     description,
     tags,
     privacyStatus,
+    publishAt,
     categoryId,
     locationDescription,
     location,
+    signal,
     onProgress,
   } = options;
 
@@ -283,6 +317,9 @@ export async function uploadVideoToYouTube(options: {
   }
   if (!videoBlob || videoBlob.size === 0) {
     throw new Error('No rendered video found. Render the video first before uploading.');
+  }
+  if (signal?.aborted) {
+    throw new Error('Batch upload stopped.');
   }
 
   const contentType = videoBlob.type || 'video/mp4';
@@ -303,12 +340,25 @@ export async function uploadVideoToYouTube(options: {
         : 78.9629,
   };
 
+  const normalizedPublishAt = publishAt ? new Date(publishAt).toISOString() : undefined;
+  const resolvedStatus = normalizedPublishAt
+    ? {
+        privacyStatus: 'private' as const,
+        publishAt: normalizedPublishAt,
+        selfDeclaredMadeForKids: false,
+      }
+    : {
+        privacyStatus,
+        selfDeclaredMadeForKids: false,
+      };
+
   let initRes: Response;
   try {
     initRes = await fetch(
       'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status,recordingDetails',
       {
         method: 'POST',
+        signal,
         headers: {
           Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json; charset=UTF-8',
@@ -323,10 +373,7 @@ export async function uploadVideoToYouTube(options: {
             categoryId: categoryId || '10',
             defaultAudioLanguage: 'hi',
           },
-          status: {
-            privacyStatus,
-            selfDeclaredMadeForKids: false,
-          },
+          status: resolvedStatus,
           recordingDetails: {
             locationDescription: cleanLocationDescription,
             location: resolvedCoords,
@@ -335,6 +382,9 @@ export async function uploadVideoToYouTube(options: {
       }
     );
   } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Batch upload stopped.');
+    }
     throw new Error(
       err instanceof Error
         ? `Could not reach YouTube upload API: ${err.message}`
@@ -344,8 +394,9 @@ export async function uploadVideoToYouTube(options: {
 
   if (!initRes.ok) {
     let errDetail = `YouTube API error (${initRes.status})`;
+    let errJson: any = null;
     try {
-      const errJson = await initRes.json();
+      errJson = await initRes.json();
       const apiMsg = errJson?.error?.message;
       if (apiMsg) errDetail = apiMsg;
     } catch {
@@ -355,6 +406,9 @@ export async function uploadVideoToYouTube(options: {
       throw new Error('YouTube OAuth token expired. Please click "Connect YouTube Channel" again.');
     }
     if (initRes.status === 403) {
+      if (hasQuotaReason(errJson, errDetail)) {
+        throw new YouTubeQuotaExceededError(errDetail);
+      }
       throw new Error(`YouTube upload blocked: ${errDetail}`);
     }
     throw new Error(errDetail);
@@ -369,8 +423,25 @@ export async function uploadVideoToYouTube(options: {
 
   return new Promise<{ videoId: string; studioUrl: string; watchUrl: string }>(
     (resolve, reject) => {
+      let abortedBySignal = false;
       try {
         const xhr = new XMLHttpRequest();
+        const onAbortSignal = () => {
+          abortedBySignal = true;
+          xhr.abort();
+        };
+        if (signal) {
+          if (signal.aborted) {
+            reject(new Error('Batch upload stopped.'));
+            return;
+          }
+          signal.addEventListener('abort', onAbortSignal, { once: true });
+        }
+
+        const cleanupSignal = () => {
+          signal?.removeEventListener('abort', onAbortSignal);
+        };
+
         xhr.open('PUT', uploadUrl, true);
         xhr.setRequestHeader('Content-Type', contentType);
 
@@ -382,6 +453,7 @@ export async function uploadVideoToYouTube(options: {
         };
 
         xhr.onload = () => {
+          cleanupSignal();
           if (xhr.status >= 200 && xhr.status < 300) {
             onProgress(100);
             try {
@@ -405,22 +477,29 @@ export async function uploadVideoToYouTube(options: {
             );
           } else {
             let msg = `YouTube upload failed with status ${xhr.status}.`;
+            let errData: any = null;
             try {
-              const errData = JSON.parse(xhr.responseText);
+              errData = JSON.parse(xhr.responseText);
               if (errData?.error?.message) msg = errData.error.message;
             } catch {
               // Ignore non-JSON error
+            }
+            if (xhr.status === 403 && hasQuotaReason(errData, msg)) {
+              reject(new YouTubeQuotaExceededError(msg));
+              return;
             }
             reject(new Error(msg));
           }
         };
 
         xhr.onerror = () => {
+          cleanupSignal();
           reject(new Error('Network error while uploading video to YouTube.'));
         };
 
         xhr.onabort = () => {
-          reject(new Error('YouTube upload was aborted.'));
+          cleanupSignal();
+          reject(new Error(abortedBySignal ? 'Batch upload stopped.' : 'YouTube upload was aborted.'));
         };
 
         xhr.send(videoBlob);
@@ -437,8 +516,9 @@ export async function uploadYouTubeThumbnail(options: {
   accessToken: string;
   videoId: string;
   thumbnailBlob: Blob;
-}): Promise<{ ok: boolean; forbidden?: boolean; message?: string }> {
-  const { accessToken, videoId, thumbnailBlob } = options;
+  signal?: AbortSignal;
+}): Promise<{ ok: boolean; forbidden?: boolean; quotaExceeded?: boolean; message?: string }> {
+  const { accessToken, videoId, thumbnailBlob, signal } = options;
 
   if (!accessToken || !videoId || !thumbnailBlob || thumbnailBlob.size === 0) {
     return {
@@ -455,6 +535,7 @@ export async function uploadYouTubeThumbnail(options: {
       )}&uploadType=media`,
       {
         method: 'POST',
+        signal,
         headers: {
           Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'image/jpeg',
@@ -463,6 +544,9 @@ export async function uploadYouTubeThumbnail(options: {
       }
     );
   } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return { ok: false, message: 'Thumbnail upload stopped.' };
+    }
     return {
       ok: false,
       message:
@@ -477,14 +561,23 @@ export async function uploadYouTubeThumbnail(options: {
   }
 
   let apiMsg = '';
+  let errJson: any = null;
   try {
-    const errJson = await res.json();
+    errJson = await res.json();
     apiMsg = String(errJson?.error?.message || '');
   } catch {
     // Ignore parse error
   }
 
   if (res.status === 403) {
+    if (hasQuotaReason(errJson, apiMsg)) {
+      return {
+        ok: false,
+        forbidden: true,
+        quotaExceeded: true,
+        message: apiMsg || 'Daily YouTube API quota reached.',
+      };
+    }
     return {
       ok: false,
       forbidden: true,
@@ -498,4 +591,5 @@ export async function uploadYouTubeThumbnail(options: {
     message: apiMsg || `Thumbnail upload failed (${res.status}).`,
   };
 }
+
 

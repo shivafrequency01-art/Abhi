@@ -16,10 +16,19 @@ import {
   ChevronRight,
   Shuffle,
   MapPin,
+  CalendarClock,
+  ListVideo,
+  Play,
+  Square,
+  Trash2,
+  PauseCircle,
 } from 'lucide-react';
 import {
   AiSetupResponse,
   AudioStyleAnalysis,
+  BatchPreparedItemResult,
+  BatchQueueItem,
+  BatchScheduleInterval,
   DivineSceneId,
   DivineSceneMode,
   LoadedVaultArtwork,
@@ -53,6 +62,7 @@ import {
   getSavedYouTubeCredentials,
   isInsideIframe,
   isTokenExpiredOrExpiring,
+  isYouTubeQuotaError,
   parseAndApplyConnectionCode,
   saveYouTubeCredentials,
   uploadVideoToYouTube,
@@ -109,10 +119,106 @@ interface YouTubeStudioPanelProps {
   onMainTopicChange: (topic: string) => void;
   onSelectStyle: (style: ShivaMusicStyle) => void;
   onApplyAiSetup: (setup: AiSetupResponse) => void;
+  onBatchPrepareAndRenderItem: (options: {
+    file: File;
+    mainTopic: string;
+    userApiKey?: string;
+    signal: AbortSignal;
+    onProgress: (percent: number, stageLabel?: string) => void;
+  }) => Promise<BatchPreparedItemResult>;
   onNotify: (type: 'error' | 'success', message: string) => void;
 }
 
 const GEMINI_API_KEY_STORAGE_KEY = 'shiva_freq_gemini_api_key';
+const MAX_BATCH_VIDEOS = 10;
+
+const INTERVAL_MS_MAP: Record<BatchScheduleInterval, number> = {
+  '12h': 12 * 60 * 60 * 1000,
+  '1d': 24 * 60 * 60 * 1000,
+  '2d': 48 * 60 * 60 * 1000,
+};
+
+function getTomorrowLocalDateStr(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function computeScheduleTimestamp(
+  startDateStr: string,
+  publishTimeStr: string,
+  interval: BatchScheduleInterval,
+  offsetIndex: number
+): number {
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startDateStr.trim());
+  const timeMatch = /^(\d{2}):(\d{2})$/.exec(publishTimeStr.trim());
+
+  const now = new Date();
+  const baseDate = dateMatch
+    ? new Date(
+        Number(dateMatch[1]),
+        Number(dateMatch[2]) - 1,
+        Number(dateMatch[3]),
+        timeMatch ? Number(timeMatch[1]) : 18,
+        timeMatch ? Number(timeMatch[2]) : 0,
+        0,
+        0
+      )
+    : new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 18, 0, 0, 0);
+
+  let baseMs = baseDate.getTime();
+  if (!Number.isFinite(baseMs)) {
+    baseMs = Date.now() + 24 * 60 * 60 * 1000;
+  }
+
+  const stepMs = INTERVAL_MS_MAP[interval] ?? INTERVAL_MS_MAP['1d'];
+  let ts = baseMs + offsetIndex * stepMs;
+  const minFutureMs = Date.now() + 3 * 60 * 1000;
+  if (ts <= minFutureMs) {
+    const bumps = Math.ceil((minFutureMs - ts) / stepMs);
+    ts += Math.max(1, bumps) * stepMs;
+  }
+  return ts;
+}
+
+function recomputeQueueSchedules(
+  items: BatchQueueItem[],
+  startDateStr: string,
+  publishTimeStr: string,
+  interval: BatchScheduleInterval
+): BatchQueueItem[] {
+  let pendingIdx = 0;
+  return items.map((item) => {
+    if (item.status === 'scheduled') {
+      return item;
+    }
+    const scheduledAt = computeScheduleTimestamp(
+      startDateStr,
+      publishTimeStr,
+      interval,
+      pendingIdx
+    );
+    pendingIdx += 1;
+    return { ...item, scheduledAt };
+  });
+}
+
+function formatScheduledBadge(ts: number): string {
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZoneName: 'short',
+    }).format(new Date(ts));
+  } catch {
+    return new Date(ts).toLocaleString();
+  }
+}
 
 const SACRED_LOCATIONS: Array<{
   label: string;
@@ -165,11 +271,13 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
     onMainTopicChange,
     onSelectStyle,
     onApplyAiSetup,
+    onBatchPrepareAndRenderItem,
     onNotify,
   }) => {
     const panelAudioInputRef = useRef<HTMLInputElement | null>(null);
     const panelBgImagesInputRef = useRef<HTMLInputElement | null>(null);
     const customThumbInputRef = useRef<HTMLInputElement | null>(null);
+    const batchFilesInputRef = useRef<HTMLInputElement | null>(null);
 
     useEffect(() => {
       if (panelAudioInputRef.current) {
@@ -258,6 +366,18 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
     const [thumbnailVariantSeed, setThumbnailVariantSeed] = useState(0);
     const [thumbnailBusy, setThumbnailBusy] = useState(false);
 
+    // Batch Queue & Auto-Schedule state
+    const [batchOpen, setBatchOpen] = useState(false);
+    const [batchQueue, setBatchQueue] = useState<BatchQueueItem[]>([]);
+    const [batchStartDate, setBatchStartDate] = useState<string>(() => getTomorrowLocalDateStr());
+    const [batchPublishTime, setBatchPublishTime] = useState<string>('18:00');
+    const [batchInterval, setBatchInterval] = useState<BatchScheduleInterval>('1d');
+    const [batchRunning, setBatchRunning] = useState(false);
+    const [batchNotice, setBatchNotice] = useState<{
+      type: 'info' | 'warning' | 'success' | 'error';
+      message: string;
+    } | null>(null);
+
     const seoReqIdRef = useRef(0);
     const thumbGenSeqRef = useRef(0);
     const debounceTimerRef = useRef<number | null>(null);
@@ -271,6 +391,19 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
     onApplyAiSetupRef.current = onApplyAiSetup;
     const onNotifyRef = useRef(onNotify);
     onNotifyRef.current = onNotify;
+    const batchQueueRef = useRef<BatchQueueItem[]>(batchQueue);
+    batchQueueRef.current = batchQueue;
+    const batchAbortRef = useRef<AbortController | null>(null);
+    const batchStopRequestedRef = useRef(false);
+    const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+
+    useEffect(() => {
+      return () => {
+        batchStopRequestedRef.current = true;
+        batchAbortRef.current?.abort();
+        void wakeLockRef.current?.release().catch(() => {});
+      };
+    }, []);
 
     // On app startup: silently verify/refresh YouTube access token if refresh token exists
     useEffect(() => {
@@ -821,9 +954,384 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
       }
     };
 
+    const updateBatchScheduleConfig = (
+      nextStartDate: string,
+      nextPublishTime: string,
+      nextInterval: BatchScheduleInterval
+    ) => {
+      setBatchStartDate(nextStartDate);
+      setBatchPublishTime(nextPublishTime);
+      setBatchInterval(nextInterval);
+      setBatchQueue((prev) =>
+        recomputeQueueSchedules(prev, nextStartDate, nextPublishTime, nextInterval)
+      );
+    };
+
+    const handleAddBatchFiles = (fileList: FileList | null) => {
+      if (!fileList || fileList.length === 0) return;
+      const incoming = Array.from(fileList).filter((f) =>
+        /\.(mp3|wav|ogg|m4a|aac|flac|mp4|mov|webm|mkv)$/i.test(f.name) ||
+        f.type.startsWith('audio/') ||
+        f.type.startsWith('video/')
+      );
+      if (incoming.length === 0) {
+        onNotify('error', 'Please select audio or MP4/video files for the batch queue.');
+        return;
+      }
+
+      const currentCount = batchQueueRef.current.length;
+      const remainingSlots = Math.max(0, MAX_BATCH_VIDEOS - currentCount);
+      if (remainingSlots === 0) {
+        onNotify('error', `Batch queue is full (maximum ${MAX_BATCH_VIDEOS} videos).`);
+        return;
+      }
+
+      const accepted = incoming.slice(0, remainingSlots);
+      const newItems: BatchQueueItem[] = accepted.map((file, idx) => ({
+        id: `${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 7)}`,
+        file,
+        fileName: file.name,
+        fileSizeBytes: file.size,
+        mainTopic:
+          cleanSongFilename(file.name) ||
+          file.name.replace(/\.[^/.]+$/, '') ||
+          `Shiva Frequency ${currentCount + idx + 1}`,
+        scheduledAt: Date.now(),
+        status: 'pending',
+        progress: 0,
+      }));
+
+      setBatchNotice(null);
+      setBatchQueue((prev) =>
+        recomputeQueueSchedules(
+          [...prev, ...newItems],
+          batchStartDate,
+          batchPublishTime,
+          batchInterval
+        )
+      );
+
+      if (incoming.length > accepted.length) {
+        onNotify(
+          'success',
+          `Added ${accepted.length} track(s) (capped at ${MAX_BATCH_VIDEOS} videos per batch).`
+        );
+      } else {
+        onNotify('success', `Queued ${accepted.length} track(s) for auto-schedule.`);
+      }
+    };
+
+    const handleBatchTopicEdit = (id: string, nextTopic: string) => {
+      setBatchQueue((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, mainTopic: nextTopic } : item))
+      );
+    };
+
+    const handleRemoveBatchItem = (id: string) => {
+      setBatchQueue((prev) =>
+        recomputeQueueSchedules(
+          prev.filter((item) => item.id !== id),
+          batchStartDate,
+          batchPublishTime,
+          batchInterval
+        )
+      );
+    };
+
+    const handleClearCompletedBatch = () => {
+      setBatchQueue((prev) =>
+        recomputeQueueSchedules(
+          prev.filter((item) => item.status !== 'scheduled'),
+          batchStartDate,
+          batchPublishTime,
+          batchInterval
+        )
+      );
+    };
+
+    const handleClearAllBatch = () => {
+      if (batchRunning) return;
+      setBatchQueue([]);
+      setBatchNotice(null);
+    };
+
+    const updateBatchItemState = (
+      id: string,
+      patch: Partial<BatchQueueItem>
+    ) => {
+      setBatchQueue((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, ...patch } : item))
+      );
+    };
+
+    const handleStopBatchQueue = () => {
+      batchStopRequestedRef.current = true;
+      batchAbortRef.current?.abort();
+    };
+
+    const handleStartBatchQueue = async () => {
+      if (batchRunning) return;
+      if (isExporting || isUploading) {
+        onNotify(
+          'error',
+          'Wait for the active single video render/upload to finish before starting Batch Queue.'
+        );
+        return;
+      }
+
+      const pendingSnapshot = batchQueueRef.current.filter(
+        (item) => item.status === 'pending' || item.status === 'error'
+      );
+      if (pendingSnapshot.length === 0) {
+        onNotify('error', 'No pending tracks in the batch queue.');
+        return;
+      }
+
+      try {
+        const preAuth = await ensureValidYouTubeAccessToken();
+        if (!preAuth?.accessToken) {
+          const msg = 'Connect your YouTube channel first before starting Batch Queue.';
+          setBatchNotice({ type: 'error', message: msg });
+          onNotify('error', msg);
+          return;
+        }
+        setAccessToken(preAuth.accessToken);
+        if (preAuth.channelTitle) setChannelTitle(preAuth.channelTitle);
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'YouTube session expired. Reconnect before starting Batch Queue.';
+        setAccessToken(null);
+        setBatchNotice({ type: 'error', message: msg });
+        onNotify('error', msg);
+        return;
+      }
+
+      const controller = new AbortController();
+      batchAbortRef.current = controller;
+      batchStopRequestedRef.current = false;
+      setBatchRunning(true);
+      setBatchNotice({
+        type: 'info',
+        message: `Running sequential batch (${pendingSnapshot.length} track${pendingSnapshot.length > 1 ? 's' : ''}) — keep tab active.`,
+      });
+
+      try {
+        const navWithWakeLock = navigator as Navigator & {
+          wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+        };
+        if (navWithWakeLock.wakeLock) {
+          wakeLockRef.current = await navWithWakeLock.wakeLock
+            .request('screen')
+            .catch(() => null);
+        }
+
+        let scheduledThisRun = 0;
+
+        for (const snapshot of pendingSnapshot) {
+          if (batchStopRequestedRef.current || controller.signal.aborted) {
+            break;
+          }
+
+          const latestItem =
+            batchQueueRef.current.find((it) => it.id === snapshot.id) ?? snapshot;
+          if (latestItem.status === 'scheduled') continue;
+
+          let prepared: BatchPreparedItemResult | null = null;
+
+          try {
+            updateBatchItemState(latestItem.id, {
+              status: 'rendering',
+              progress: 1,
+              stageLabel: 'Preparing audio & Shiva art...',
+              errorMessage: undefined,
+            });
+
+            prepared = await onBatchPrepareAndRenderItem({
+              file: latestItem.file,
+              mainTopic: latestItem.mainTopic,
+              userApiKey: geminiApiKeyRef.current,
+              signal: controller.signal,
+              onProgress: (pct, stageLabel) => {
+                updateBatchItemState(latestItem.id, {
+                  status: 'rendering',
+                  progress: pct,
+                  stageLabel: stageLabel || `Rendering ${pct}%`,
+                });
+              },
+            });
+
+            if (batchStopRequestedRef.current || controller.signal.aborted) {
+              updateBatchItemState(latestItem.id, {
+                status: 'pending',
+                progress: 0,
+                stageLabel: undefined,
+              });
+              break;
+            }
+
+            // Refresh OAuth token right before each upload so long queues never fail 1hr expiration
+            const validAuth = await ensureValidYouTubeAccessToken();
+            if (!validAuth?.accessToken) {
+              throw new Error('YouTube OAuth session expired. Reconnect and resume queue.');
+            }
+            setAccessToken(validAuth.accessToken);
+            if (validAuth.channelTitle) setChannelTitle(validAuth.channelTitle);
+
+            updateBatchItemState(latestItem.id, {
+              status: 'uploading',
+              progress: 2,
+              stageLabel: 'Uploading video to YouTube...',
+            });
+
+            const safeScheduleMs = Math.max(
+              latestItem.scheduledAt,
+              Date.now() + 3 * 60 * 1000
+            );
+            const publishAtIso = new Date(safeScheduleMs).toISOString();
+
+            const uploadRes = await uploadVideoToYouTube({
+              accessToken: validAuth.accessToken,
+              videoBlob: prepared.videoBlob,
+              title: prepared.seo.title,
+              description: prepared.seo.description,
+              tags: prepared.seo.tags,
+              privacyStatus: 'private',
+              publishAt: publishAtIso,
+              categoryId,
+              locationDescription: videoLocation,
+              location: selectedCoords,
+              signal: controller.signal,
+              onProgress: (pct) => {
+                updateBatchItemState(latestItem.id, {
+                  status: 'uploading',
+                  progress: pct,
+                  stageLabel: `Uploading ${pct}%`,
+                });
+              },
+            });
+
+            updateBatchItemState(latestItem.id, {
+              status: 'uploading',
+              progress: 100,
+              stageLabel: 'Applying 1280×720 thumbnail...',
+            });
+
+            const thumbRes = await uploadYouTubeThumbnail({
+              accessToken: validAuth.accessToken,
+              videoId: uploadRes.videoId,
+              thumbnailBlob: prepared.thumbnailBlob,
+              signal: controller.signal,
+            });
+
+            scheduledThisRun += 1;
+            updateBatchItemState(latestItem.id, {
+              status: 'scheduled',
+              scheduledAt: safeScheduleMs,
+              progress: 100,
+              stageLabel: thumbRes.ok
+                ? 'Video & thumbnail scheduled'
+                : 'Video scheduled (thumbnail skipped)',
+              videoId: uploadRes.videoId,
+              studioUrl: uploadRes.studioUrl,
+              watchUrl: uploadRes.watchUrl,
+            });
+
+            if (thumbRes.quotaExceeded) {
+              const quotaMsg =
+                'Daily YouTube API quota reached. Remaining tracks are saved—resume tomorrow.';
+              setBatchNotice({ type: 'warning', message: quotaMsg });
+              onNotifyRef.current('error', quotaMsg);
+              break;
+            }
+          } catch (err) {
+            if (batchStopRequestedRef.current || controller.signal.aborted) {
+              updateBatchItemState(latestItem.id, {
+                status: 'pending',
+                progress: 0,
+                stageLabel: undefined,
+              });
+              break;
+            }
+
+            if (isYouTubeQuotaError(err)) {
+              const quotaMsg =
+                'Daily YouTube API quota reached. Remaining tracks are saved—resume tomorrow.';
+              updateBatchItemState(latestItem.id, {
+                status: 'pending',
+                progress: 0,
+                stageLabel: undefined,
+                errorMessage: undefined,
+              });
+              setBatchNotice({ type: 'warning', message: quotaMsg });
+              onNotifyRef.current('error', quotaMsg);
+              break;
+            }
+
+            const errMsg = err instanceof Error ? err.message : 'Batch track failed.';
+            if (/expired|reconnect/i.test(errMsg)) {
+              clearYouTubeCredentials();
+              setAccessToken(null);
+              setChannelTitle(null);
+              updateBatchItemState(latestItem.id, {
+                status: 'pending',
+                progress: 0,
+                stageLabel: undefined,
+              });
+              setBatchNotice({ type: 'error', message: errMsg });
+              onNotifyRef.current('error', errMsg);
+              break;
+            }
+
+            updateBatchItemState(latestItem.id, {
+              status: 'error',
+              progress: 0,
+              stageLabel: undefined,
+              errorMessage: errMsg,
+            });
+            onNotifyRef.current('error', `${latestItem.mainTopic}: ${errMsg}`);
+          } finally {
+            if (prepared?.videoBlobUrl) {
+              URL.revokeObjectURL(prepared.videoBlobUrl);
+            }
+            prepared = null;
+          }
+        }
+
+        if (batchStopRequestedRef.current) {
+          setBatchNotice({
+            type: 'info',
+            message: 'Batch queue stopped. Remaining pending tracks are saved.',
+          });
+        } else if (scheduledThisRun > 0) {
+          setBatchNotice((prev) =>
+            prev?.type === 'warning' || prev?.type === 'error'
+              ? prev
+              : {
+                  type: 'success',
+                  message: `Scheduled ${scheduledThisRun} video${scheduledThisRun > 1 ? 's' : ''} cleanly to YouTube!`,
+                }
+          );
+        }
+      } finally {
+        batchAbortRef.current = null;
+        setBatchRunning(false);
+        if (wakeLockRef.current) {
+          await wakeLockRef.current.release().catch(() => {});
+          wakeLockRef.current = null;
+        }
+      }
+    };
+
     const videoSizeMb = renderedVideo
       ? (renderedVideo.blob.size / (1024 * 1024)).toFixed(1)
       : null;
+
+    const batchPendingCount = batchQueue.filter(
+      (i) => i.status === 'pending' || i.status === 'error'
+    ).length;
+    const batchScheduledCount = batchQueue.filter((i) => i.status === 'scheduled').length;
 
     return (
       <aside className="order-4 lg:order-none lg:col-auto lg:col-end-[-1] lg:row-start-1 lg:row-span-2 w-full max-w-full lg:w-[320px] xl:w-[355px] shrink-0 border-t lg:border-t-0 lg:border-l border-white/10 bg-[#0A0E18]/85 backdrop-blur-xl flex flex-col lg:h-full lg:min-h-0 lg:overflow-y-auto studio-scroll">
@@ -1730,6 +2238,336 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                     <span>Watch Video</span>
                     <ExternalLink className="w-3 h-3" />
                   </a>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* 5. Collapsible Batch Queue & Auto-Schedule (Up to 10 Videos) */}
+          <section className="pt-3 border-t border-white/10 pb-2">
+            <button
+              type="button"
+              onClick={() => setBatchOpen((v) => !v)}
+              className="w-full flex items-center justify-between gap-2 py-1 text-left cursor-pointer group"
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                {batchOpen ? (
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                ) : (
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                )}
+                <ListVideo className="w-3.5 h-3.5 text-[#FF8C38] shrink-0" />
+                <span className="text-xs font-semibold text-slate-200 group-hover:text-white truncate">
+                  Batch Queue &amp; Auto-Schedule (Up to 10)
+                </span>
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-[#00F0FF] shrink-0 tabular-nums">
+                {batchQueue.length}/{MAX_BATCH_VIDEOS}
+              </span>
+            </button>
+
+            {batchOpen && (
+              <div className="mt-2.5 p-3 rounded-lg bg-[#07090F] border border-white/10 space-y-3">
+                <input
+                  ref={batchFilesInputRef}
+                  type="file"
+                  accept="audio/*,video/*,.mp3,.wav,.ogg,.m4a,.aac,.flac,.mp4,.mov,.webm,.mkv"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    handleAddBatchFiles(e.target.files);
+                    e.target.value = '';
+                  }}
+                />
+
+                {/* Multi-file Picker + Schedule Config */}
+                <button
+                  type="button"
+                  disabled={batchRunning || batchQueue.length >= MAX_BATCH_VIDEOS}
+                  onClick={() => batchFilesInputRef.current?.click()}
+                  className="w-full px-3 py-2 rounded-lg bg-[#00F0FF]/12 hover:bg-[#00F0FF]/20 disabled:opacity-40 disabled:cursor-not-allowed border border-[#00F0FF]/35 text-[11px] font-semibold text-[#00F0FF] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {batchQueue.length >= MAX_BATCH_VIDEOS
+                      ? `Queue Full (${MAX_BATCH_VIDEOS}/${MAX_BATCH_VIDEOS} Videos)`
+                      : 'Select Multiple MP3 / MP4 Files (Up to 10)'}
+                  </span>
+                </button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label
+                      htmlFor="batch-start-date"
+                      className="block text-[10px] text-slate-400 mb-1"
+                    >
+                      Start Date
+                    </label>
+                    <input
+                      id="batch-start-date"
+                      type="date"
+                      disabled={batchRunning}
+                      value={batchStartDate}
+                      onChange={(e) =>
+                        updateBatchScheduleConfig(
+                          e.target.value,
+                          batchPublishTime,
+                          batchInterval
+                        )
+                      }
+                      className="w-full px-2 py-1.5 rounded-md bg-[#0A0E18] border border-white/15 text-[11px] text-white focus:outline-none focus:border-[#00F0FF] disabled:opacity-50"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="batch-publish-time"
+                      className="block text-[10px] text-slate-400 mb-1"
+                    >
+                      Publish Time
+                    </label>
+                    <input
+                      id="batch-publish-time"
+                      type="time"
+                      disabled={batchRunning}
+                      value={batchPublishTime}
+                      onChange={(e) =>
+                        updateBatchScheduleConfig(
+                          batchStartDate,
+                          e.target.value,
+                          batchInterval
+                        )
+                      }
+                      className="w-full px-2 py-1.5 rounded-md bg-[#0A0E18] border border-white/15 text-[11px] text-white focus:outline-none focus:border-[#00F0FF] disabled:opacity-50"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="batch-interval"
+                    className="block text-[10px] text-slate-400 mb-1"
+                  >
+                    Schedule Interval
+                  </label>
+                  <select
+                    id="batch-interval"
+                    disabled={batchRunning}
+                    value={batchInterval}
+                    onChange={(e) =>
+                      updateBatchScheduleConfig(
+                        batchStartDate,
+                        batchPublishTime,
+                        e.target.value as BatchScheduleInterval
+                      )
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-md bg-[#0A0E18] border border-white/15 text-[11px] text-white focus:outline-none focus:border-[#00F0FF] disabled:opacity-50"
+                  >
+                    <option value="1d">Every 1 Day</option>
+                    <option value="2d">Every 2 Days</option>
+                    <option value="12h">Every 12 Hours</option>
+                  </select>
+                </div>
+
+                <p className="text-[10px] text-slate-400 bg-white/[0.03] border border-white/10 rounded-md px-2.5 py-1.5 leading-relaxed">
+                  Tip: YouTube&apos;s default daily API quota allows ~5–6 full video+thumbnail
+                  uploads per day.
+                </p>
+
+                {/* Editable Queue List */}
+                {batchQueue.length > 0 && (
+                  <div className="space-y-2 max-h-[320px] overflow-y-auto studio-scroll pr-0.5">
+                    {batchQueue.map((item, idx) => {
+                      const sizeMb = (item.fileSizeBytes / (1024 * 1024)).toFixed(1);
+                      const isActive =
+                        item.status === 'rendering' || item.status === 'uploading';
+                      return (
+                        <div
+                          key={item.id}
+                          className={`p-2 rounded-md border space-y-1.5 ${
+                            isActive
+                              ? 'bg-[#091322] border-[#00F0FF]/45'
+                              : item.status === 'scheduled'
+                                ? 'bg-emerald-950/30 border-emerald-500/35'
+                                : item.status === 'error'
+                                  ? 'bg-red-950/35 border-red-500/40'
+                                  : 'bg-[#0A0E18] border-white/10'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                              #{idx + 1}
+                            </span>
+                            <input
+                              type="text"
+                              disabled={batchRunning || item.status === 'scheduled'}
+                              value={item.mainTopic}
+                              onChange={(e) => handleBatchTopicEdit(item.id, e.target.value)}
+                              aria-label={`Main topic for track ${idx + 1}`}
+                              className="flex-1 min-w-0 px-2 py-1 rounded bg-[#07090F] border border-white/10 text-[11px] font-medium text-white focus:outline-none focus:border-[#00F0FF] disabled:opacity-70"
+                            />
+                            {!isActive && (
+                              <button
+                                type="button"
+                                disabled={batchRunning}
+                                onClick={() => handleRemoveBatchItem(item.id)}
+                                aria-label={`Remove ${item.fileName}`}
+                                className="p-1 rounded text-slate-400 hover:text-red-300 hover:bg-red-500/15 disabled:opacity-35 transition-colors cursor-pointer shrink-0"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                            <span className="text-slate-400 truncate max-w-[140px]">
+                              {item.fileName} · {sizeMb} MB
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-[#FFB275] shrink-0">
+                              <CalendarClock className="w-3 h-3 shrink-0" />
+                              <span>{formatScheduledBadge(item.scheduledAt)}</span>
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-semibold ${
+                                item.status === 'scheduled'
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : item.status === 'rendering'
+                                    ? 'bg-[#00F0FF]/15 text-[#00F0FF]'
+                                    : item.status === 'uploading'
+                                      ? 'bg-[#FF6B00]/20 text-[#FF9B4E]'
+                                      : item.status === 'error'
+                                        ? 'bg-red-500/20 text-red-300'
+                                        : 'bg-white/[0.06] text-slate-300'
+                              }`}
+                            >
+                              {item.status === 'pending' && 'Pending'}
+                              {item.status === 'rendering' && (
+                                <>
+                                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                  <span>Rendering... {item.progress}%</span>
+                                </>
+                              )}
+                              {item.status === 'uploading' && (
+                                <>
+                                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                  <span>
+                                    {item.stageLabel || `Uploading... ${item.progress}%`}
+                                  </span>
+                                </>
+                              )}
+                              {item.status === 'scheduled' && 'Scheduled ✅'}
+                              {item.status === 'error' && 'Error'}
+                            </span>
+
+                            {item.status === 'scheduled' && item.studioUrl && (
+                              <a
+                                href={item.studioUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[#00F0FF] hover:underline font-medium"
+                              >
+                                <span>Studio</span>
+                                <ExternalLink className="w-2.5 h-2.5" />
+                              </a>
+                            )}
+                          </div>
+
+                          {isActive && (
+                            <div className="h-1 rounded-full bg-white/10 overflow-hidden">
+                              <div
+                                className={`h-full transition-all duration-150 ${
+                                  item.status === 'uploading'
+                                    ? 'bg-[#FF6B00]'
+                                    : 'bg-gradient-to-r from-[#FF6B00] to-[#00F0FF]'
+                                }`}
+                                style={{ width: `${Math.max(3, item.progress)}%` }}
+                              />
+                            </div>
+                          )}
+
+                          {item.status === 'error' && item.errorMessage && (
+                            <p className="text-[10px] text-red-300 leading-snug break-words">
+                              {item.errorMessage}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {batchNotice && (
+                  <div
+                    role="status"
+                    className={`p-2 rounded-md border flex items-start gap-1.5 text-[10px] leading-relaxed ${
+                      batchNotice.type === 'warning'
+                        ? 'bg-amber-950/60 border-amber-500/40 text-amber-200'
+                        : batchNotice.type === 'error'
+                          ? 'bg-red-950/60 border-red-500/40 text-red-200'
+                          : batchNotice.type === 'success'
+                            ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200'
+                            : 'bg-[#00F0FF]/10 border-[#00F0FF]/35 text-[#B8FAFF]'
+                    }`}
+                  >
+                    {batchNotice.type === 'warning' ? (
+                      <PauseCircle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                    ) : batchNotice.type === 'error' ? (
+                      <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+                    ) : batchNotice.type === 'success' ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                    ) : (
+                      <Loader2 className="w-3.5 h-3.5 text-[#00F0FF] animate-spin shrink-0 mt-0.5" />
+                    )}
+                    <span>{batchNotice.message}</span>
+                  </div>
+                )}
+
+                {/* Queue Controls */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {batchRunning ? (
+                    <button
+                      type="button"
+                      onClick={handleStopBatchQueue}
+                      className="flex-1 px-3 py-2 rounded-lg bg-red-600/25 hover:bg-red-600/35 border border-red-500/50 text-xs font-semibold text-red-100 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Square className="w-3.5 h-3.5 fill-current" />
+                      <span>Stop Queue</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={batchPendingCount === 0 || isExporting || isUploading}
+                      onClick={() => void handleStartBatchQueue()}
+                      className="flex-1 px-3 py-2 rounded-lg bg-[#FF6B00] hover:bg-[#FF8124] disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>
+                        Start Batch Queue ({batchPendingCount})
+                      </span>
+                    </button>
+                  )}
+
+                  {!batchRunning && batchScheduledCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearCompletedBatch}
+                      className="px-2.5 py-2 rounded-lg border border-white/15 bg-white/[0.04] hover:bg-white/[0.09] text-[11px] text-slate-300 transition-colors cursor-pointer"
+                    >
+                      Clear Done
+                    </button>
+                  )}
+
+                  {!batchRunning && batchQueue.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearAllBatch}
+                      className="px-2.5 py-2 rounded-lg border border-white/10 bg-white/[0.03] hover:bg-red-500/15 hover:text-red-200 text-[11px] text-slate-400 transition-colors cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
                 </div>
               </div>
             )}
