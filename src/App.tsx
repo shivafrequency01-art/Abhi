@@ -2112,19 +2112,12 @@ export default function App() {
         renderedSignatureRef.current = null;
         setRenderedVideo(null);
 
-        const { duration: dur } = await engine.loadFile(item.file);
-        if (uploadSeqRef.current !== uploadSeq) return;
+        // Resume Web Audio immediately within user gesture stack
+        void engine.resumeContext().catch(() => {});
 
-        durationRef.current = dur;
+        // Immediately restore this song's visual settings, style, asset pack, and artwork
         songBaseNameRef.current = item.mainTopic;
         mainTopicRef.current = item.mainTopic;
-
-        setAudioFileName(item.file.name);
-        setIsDemoMode(false);
-        setDuration(dur);
-        setCurrentTime(0);
-
-        // Restore this song's saved visual settings, style, and asset pack selection
         settingsRef.current = item.visualSettings;
         setSettings(item.visualSettings);
         setDetectedStyle(item.detectedStyle);
@@ -2137,7 +2130,6 @@ export default function App() {
           visualizerRef.current?.setAssetPack(assetPackRef.current, item.assetPackSelection);
         }
 
-        // Restore this song's saved artwork (Vault override or 1,200 Shiva Artwork ID)
         const studio = artworkStudioRef.current || SHIVA_1200_ENGINE;
         if (item.artworkId) {
           const foundArt =
@@ -2164,11 +2156,28 @@ export default function App() {
           applyActiveVaultArtwork(null);
         }
 
-        await engine.play();
-        if (uploadSeqRef.current !== uploadSeq) return;
-        setIsPlaying(true);
-
         void syncAutoVisuals(item.mainTopic, item.visualSettings, 0);
+        drawCurrentCanvasFrame();
+
+        // Load audio track into main player
+        const { duration: dur } = await engine.loadFile(item.file);
+        if (uploadSeqRef.current !== uploadSeq) return;
+
+        durationRef.current = dur;
+        setAudioFileName(item.file.name);
+        setIsDemoMode(false);
+        setDuration(dur);
+        setCurrentTime(0);
+
+        try {
+          await engine.play();
+          if (uploadSeqRef.current !== uploadSeq) return;
+          setIsPlaying(engine.isPlaying());
+        } catch {
+          if (uploadSeqRef.current !== uploadSeq) return;
+          setIsPlaying(false);
+        }
+
         drawCurrentCanvasFrame();
       } catch (err) {
         if (uploadSeqRef.current !== uploadSeq) return;

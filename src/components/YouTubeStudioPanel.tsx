@@ -1101,11 +1101,14 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
       }
     };
 
-    const handleSelectBatchCard = async (item: BatchQueueItem) => {
+    const handleSelectBatchCard = async (targetItem: BatchQueueItem) => {
       if (batchBusy) {
         onNotify('error', 'Wait for the active batch operation to finish or stop it first.');
         return;
       }
+
+      const item =
+        batchQueueRef.current.find((it) => it.id === targetItem.id) ?? targetItem;
 
       if (restoreTimerRef.current !== null) {
         window.clearTimeout(restoreTimerRef.current);
@@ -2678,14 +2681,15 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                           tabIndex={0}
                           onClick={() => void handleSelectBatchCard(item)}
                           onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget) return;
                             if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault();
                               void handleSelectBatchCard(item);
                             }
                           }}
-                          className={`p-2.5 rounded-md border space-y-2 transition-colors cursor-pointer ${
+                          className={`p-2.5 rounded-md border space-y-2 transition-colors cursor-pointer select-none ${
                             isSelected
-                              ? 'bg-[#091628] border-[#00F0FF] shadow-[0_0_14px_rgba(0,240,255,0.18)]'
+                              ? 'bg-[#091628] border-[#00F0FF] ring-1 ring-[#00F0FF]/50 shadow-[0_0_14px_rgba(0,240,255,0.2)]'
                               : isProcessing
                                 ? 'bg-[#091322] border-[#00F0FF]/55'
                                 : item.status === 'ready'
@@ -2694,18 +2698,67 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                                     ? 'bg-emerald-950/30 border-emerald-500/35'
                                     : item.status === 'error'
                                       ? 'bg-red-950/35 border-red-500/40'
-                                      : 'bg-[#0A0E18] border-white/10 hover:border-white/25'
+                                      : 'bg-[#0A0E18] border-white/10 hover:border-[#00F0FF]/45 hover:bg-white/[0.03]'
                           }`}
                         >
+                          {/* Clickable Card Header Row */}
+                          <div className="flex items-center justify-between gap-1.5 min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                              <span
+                                className={`font-mono text-[10px] shrink-0 px-1.5 py-0.5 rounded ${
+                                  isSelected
+                                    ? 'bg-[#00F0FF] text-[#050811] font-bold'
+                                    : 'bg-white/[0.06] text-slate-300'
+                                }`}
+                              >
+                                #{idx + 1}
+                              </span>
+                              <span
+                                className={`text-[11px] font-semibold truncate ${
+                                  isSelected ? 'text-[#00F0FF]' : 'text-white'
+                                }`}
+                              >
+                                {item.mainTopic.trim() || item.fileName}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                disabled={batchBusy}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleSelectBatchCard(item);
+                                }}
+                                className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-[#00F0FF]/20 border border-[#00F0FF]/50 text-[#00F0FF]'
+                                    : 'bg-white/[0.08] hover:bg-[#00F0FF]/20 border border-white/15 hover:border-[#00F0FF]/45 text-slate-200 hover:text-[#00F0FF]'
+                                }`}
+                              >
+                                {isSelected ? 'Selected ✓' : 'Select / Play'}
+                              </button>
+                              {!isProcessing && (
+                                <button
+                                  type="button"
+                                  disabled={batchBusy}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleRemoveBatchItem(item.id);
+                                  }}
+                                  aria-label={`Remove ${item.fileName}`}
+                                  className="p-1 rounded text-slate-400 hover:text-red-300 hover:bg-red-500/15 disabled:opacity-35 transition-colors cursor-pointer shrink-0"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Editable Main Topic Sub-Row (only the input stops propagation) */}
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <span
-                              className={`font-mono text-[10px] shrink-0 px-1 py-0.5 rounded ${
-                                isSelected
-                                  ? 'bg-[#00F0FF] text-[#050811] font-bold'
-                                  : 'text-slate-400'
-                              }`}
-                            >
-                              #{idx + 1}
+                            <span className="text-[9px] uppercase tracking-wider text-slate-500 shrink-0">
+                              Topic
                             </span>
                             <input
                               type="text"
@@ -2716,20 +2769,6 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                               aria-label={`Main topic for track ${idx + 1}`}
                               className="flex-1 min-w-0 px-2 py-1 rounded bg-[#07090F] border border-white/10 text-[11px] font-medium text-white focus:outline-none focus:border-[#00F0FF] disabled:opacity-70"
                             />
-                            {!isProcessing && (
-                              <button
-                                type="button"
-                                disabled={batchBusy}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleRemoveBatchItem(item.id);
-                                }}
-                                aria-label={`Remove ${item.fileName}`}
-                                className="p-1 rounded text-slate-400 hover:text-red-300 hover:bg-red-500/15 disabled:opacity-35 transition-colors cursor-pointer shrink-0"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
-                            )}
                           </div>
 
                           <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
@@ -2743,10 +2782,7 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                           </div>
 
                           {/* Per-Item Editable Schedule Date & Time */}
-                          <div
-                            className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]"
-                            onClick={(e) => e.stopPropagation()}
-                          >
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
                             <span className="inline-flex items-center gap-1 text-[#FFB275] shrink-0">
                               <CalendarClock className="w-3 h-3 shrink-0" />
                               <span>{formatScheduledBadge(item.scheduledAt)}</span>
@@ -2756,6 +2792,7 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                                 type="datetime-local"
                                 disabled={batchBusy}
                                 value={toLocalDateTimeInputValue(item.scheduledAt)}
+                                onClick={(e) => e.stopPropagation()}
                                 onChange={(e) =>
                                   handleBatchItemScheduleEdit(item.id, e.target.value)
                                 }
@@ -2766,10 +2803,7 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                           </div>
 
                           {/* Status Pill + Per-Item Action Buttons */}
-                          <div
-                            className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]"
-                            onClick={(e) => e.stopPropagation()}
-                          >
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
                             <span
                               className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-semibold ${
                                 item.status === 'scheduled'
@@ -2818,7 +2852,10 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                                 <button
                                   type="button"
                                   disabled={batchBusy || isExporting || isUploading}
-                                  onClick={() => void runRenderOnlyTargets([item.id])}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void runRenderOnlyTargets([item.id]);
+                                  }}
                                   className="px-2 py-0.5 rounded bg-white/[0.08] hover:bg-white/[0.15] disabled:opacity-40 border border-white/15 text-[10px] font-semibold text-white transition-colors cursor-pointer"
                                 >
                                   {item.status === 'ready' ? 'Re-Render' : 'Render'}
@@ -2829,7 +2866,10 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                                 <button
                                   type="button"
                                   disabled={batchBusy || isExporting || isUploading}
-                                  onClick={() => void runUploadReadyTargets([item.id])}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void runUploadReadyTargets([item.id]);
+                                  }}
                                   className="px-2 py-0.5 rounded bg-[#FF6B00] hover:bg-[#FF8124] disabled:opacity-40 text-[10px] font-semibold text-white transition-colors cursor-pointer"
                                 >
                                   Upload
@@ -2841,6 +2881,7 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                                   href={item.studioUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
                                   className="inline-flex items-center gap-1 text-[#00F0FF] hover:underline font-medium"
                                 >
                                   <span>Studio</span>
