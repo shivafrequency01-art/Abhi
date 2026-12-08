@@ -66,6 +66,7 @@ interface StudioSidebarProps {
   onShuffleVaultArtwork: () => void;
   onClearArtVault: () => void;
   onToggleVaultAutoPick: (enabled: boolean) => void;
+  onToggleVaultBlendMode: (id: string, blendMode: 'normal' | 'screen') => void;
   onLoadAssetPackHtml: (file: File) => void;
   onClearAssetPack: () => void;
   onSelectAssetCombo: (selection: ShivaAssetSelection) => void;
@@ -133,6 +134,7 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
     onShuffleVaultArtwork,
     onClearArtVault,
     onToggleVaultAutoPick,
+    onToggleVaultBlendMode,
     onLoadAssetPackHtml,
     onClearAssetPack,
     onSelectAssetCombo,
@@ -450,20 +452,53 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
                   </div>
 
                   {activeVaultArtwork && (
-                    <div className="flex items-center gap-2.5 p-2 rounded-md bg-white/[0.03] border border-white/10">
-                      <img
-                        src={activeVaultArtwork.objectUrl}
-                        alt={activeVaultArtwork.meta.name}
-                        className="w-10 h-10 rounded object-cover shrink-0 border border-white/15 bg-black"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[11px] font-medium text-white truncate">
-                          {activeVaultArtwork.meta.name}
+                    <div className="space-y-2 p-2 rounded-md bg-white/[0.03] border border-white/10">
+                      <div className="flex items-center gap-2.5">
+                        <img
+                          src={activeVaultArtwork.objectUrl}
+                          alt={activeVaultArtwork.meta.name}
+                          className="w-10 h-10 rounded object-cover shrink-0 border border-white/15 bg-black"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[11px] font-medium text-white truncate">
+                            {activeVaultArtwork.meta.name}
+                          </div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            {activeVaultArtwork.meta.blendMode === 'screen'
+                              ? 'Black-BG Screen'
+                              : 'Original Colors'}{' '}
+                            · Used {activeVaultArtwork.meta.usedCount}×
+                          </div>
                         </div>
-                        <div className="text-[10px] text-slate-400 truncate">
-                          {activeVaultArtwork.meta.hasDarkBg ? 'Black-BG Screen' : 'Full Frame'} · Used{' '}
-                          {activeVaultArtwork.meta.usedCount}×
-                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onToggleVaultBlendMode(activeVaultArtwork.meta.id, 'normal')
+                          }
+                          className={`px-2 py-1 rounded text-[10px] font-medium border transition-colors cursor-pointer ${
+                            activeVaultArtwork.meta.blendMode !== 'screen'
+                              ? 'border-[#00F0FF]/55 bg-[#00F0FF]/15 text-[#00F0FF]'
+                              : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.08] text-slate-400'
+                          }`}
+                        >
+                          Original
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onToggleVaultBlendMode(activeVaultArtwork.meta.id, 'screen')
+                          }
+                          className={`px-2 py-1 rounded text-[10px] font-medium border transition-colors cursor-pointer ${
+                            activeVaultArtwork.meta.blendMode === 'screen'
+                              ? 'border-[#FF6B00]/60 bg-[#FF6B00]/20 text-[#FF9B4E]'
+                              : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.08] text-slate-400'
+                          }`}
+                        >
+                          Black-BG Screen
+                        </button>
                       </div>
                     </div>
                   )}

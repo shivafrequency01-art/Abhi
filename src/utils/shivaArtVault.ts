@@ -164,8 +164,7 @@ export async function addImagesToVault(
     await Promise.all(
       batch.map(async (file, offset) => {
         try {
-          const { image, objectUrl } = await decodeImageFromBlob(file);
-          const hasDarkBg = detectDarkBackground(image);
+          const { objectUrl } = await decodeImageFromBlob(file);
           URL.revokeObjectURL(objectUrl);
 
           const id = `vault_${Date.now()}_${start + offset}_${Math.random()
@@ -178,7 +177,8 @@ export async function addImagesToVault(
               addedAt: Date.now(),
               usedCount: 0,
               lastUsedAt: null,
-              hasDarkBg,
+              hasDarkBg: false,
+              blendMode: 'normal',
             },
             blob: file,
           });
@@ -245,8 +245,39 @@ export async function loadVaultArtworkById(id: string): Promise<LoadedVaultArtwo
     | undefined;
 
   if (!meta || !blobRecord?.blob) return null;
+  const normalizedBlend: 'normal' | 'screen' =
+    meta.blendMode === 'screen' ? 'screen' : 'normal';
+  const normalizedMeta: ShivaVaultArtworkMeta = {
+    ...meta,
+    blendMode: normalizedBlend,
+    hasDarkBg: normalizedBlend === 'screen',
+  };
   const { image, objectUrl } = await decodeImageFromBlob(blobRecord.blob);
-  return { meta, image, objectUrl };
+  return { meta: normalizedMeta, image, objectUrl };
+}
+
+export async function updateVaultArtworkBlendMode(
+  id: string,
+  blendMode: 'normal' | 'screen'
+): Promise<ShivaVaultArtworkMeta | null> {
+  const db = await openVaultDb();
+  const tx = db.transaction(META_STORE, 'readwrite');
+  const store = tx.objectStore(META_STORE);
+  const existing = (await idbReqToPromise(store.get(id))) as
+    | ShivaVaultArtworkMeta
+    | undefined;
+  if (!existing) {
+    await txDone(tx);
+    return null;
+  }
+  const updated: ShivaVaultArtworkMeta = {
+    ...existing,
+    blendMode,
+    hasDarkBg: blendMode === 'screen',
+  };
+  store.put(updated);
+  await txDone(tx);
+  return updated;
 }
 
 export async function pickLeastUsedVaultArtwork(options?: {
@@ -273,10 +304,16 @@ export async function pickLeastUsedVaultArtwork(options?: {
 
   if (!chosen) return null;
 
-  let finalMeta = chosen;
+  const normalizedBlend: 'normal' | 'screen' =
+    chosen.blendMode === 'screen' ? 'screen' : 'normal';
+  let finalMeta: ShivaVaultArtworkMeta = {
+    ...chosen,
+    blendMode: normalizedBlend,
+    hasDarkBg: normalizedBlend === 'screen',
+  };
   if (markUsed) {
     finalMeta = {
-      ...chosen,
+      ...finalMeta,
       usedCount: (chosen.usedCount ?? 0) + 1,
       lastUsedAt: Date.now(),
     };

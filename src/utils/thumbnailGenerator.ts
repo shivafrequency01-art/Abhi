@@ -586,38 +586,66 @@ export async function generateShivaThumbnail(
     };
   }
 
-  // 1. Background & Sacred Emblem (Prioritize Shiva Art Vault, then custom/HTML packs)
+  // 1. Background & Sacred Emblem (Prioritize Shiva Art Vault, then Custom Images, then 1,200 Engine)
   const hasReadyVaultArtwork = Boolean(
     vaultArtwork?.image && vaultArtwork.image.complete && vaultArtwork.image.naturalWidth > 0
   );
+  const hasReadyCustomBg = Boolean(
+    customBgImage && customBgImage.complete && customBgImage.naturalWidth > 0
+  );
+  const isVaultScreenMode = Boolean(
+    hasReadyVaultArtwork && vaultArtwork?.meta.blendMode === 'screen'
+  );
+  const isUploadedOriginalArt =
+    (hasReadyVaultArtwork && !isVaultScreenMode) || (!hasReadyVaultArtwork && hasReadyCustomBg);
 
   if (hasReadyVaultArtwork && vaultArtwork) {
-    const baseGrad = ctx.createLinearGradient(0, 0, 0, THUMB_HEIGHT);
-    baseGrad.addColorStop(0, palette.bgTop);
-    baseGrad.addColorStop(0.55, palette.bgMid);
-    baseGrad.addColorStop(1, palette.bgBottom);
-    ctx.fillStyle = baseGrad;
-    ctx.fillRect(0, 0, THUMB_WIDTH, THUMB_HEIGHT);
+    if (isVaultScreenMode) {
+      const baseGrad = ctx.createLinearGradient(0, 0, 0, THUMB_HEIGHT);
+      baseGrad.addColorStop(0, palette.bgTop);
+      baseGrad.addColorStop(0.55, palette.bgMid);
+      baseGrad.addColorStop(1, palette.bgBottom);
+      ctx.fillStyle = baseGrad;
+      ctx.fillRect(0, 0, THUMB_WIDTH, THUMB_HEIGHT);
 
-    const aura = ctx.createRadialGradient(
-      THUMB_WIDTH * 0.64,
-      THUMB_HEIGHT * 0.42,
-      20,
-      THUMB_WIDTH * 0.64,
-      THUMB_HEIGHT * 0.42,
-      500
-    );
-    aura.addColorStop(0, `${palette.glowPrimary}77`);
-    aura.addColorStop(0.45, `${palette.glowSecondary}38`);
-    aura.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = aura;
-    ctx.fillRect(0, 0, THUMB_WIDTH, THUMB_HEIGHT);
+      const aura = ctx.createRadialGradient(
+        THUMB_WIDTH * 0.64,
+        THUMB_HEIGHT * 0.42,
+        20,
+        THUMB_WIDTH * 0.64,
+        THUMB_HEIGHT * 0.42,
+        500
+      );
+      aura.addColorStop(0, `${palette.glowPrimary}77`);
+      aura.addColorStop(0.45, `${palette.glowSecondary}38`);
+      aura.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = aura;
+      ctx.fillRect(0, 0, THUMB_WIDTH, THUMB_HEIGHT);
 
-    ctx.save();
-    if (vaultArtwork.meta.hasDarkBg) {
+      ctx.save();
       ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = 1.0;
+      ctx.filter = 'none';
+      drawCoverImage(ctx, vaultArtwork.image, THUMB_WIDTH, THUMB_HEIGHT);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, THUMB_WIDTH, THUMB_HEIGHT);
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1.0;
+      ctx.filter = 'none';
+      drawCoverImage(ctx, vaultArtwork.image, THUMB_WIDTH, THUMB_HEIGHT);
+      ctx.restore();
     }
-    drawCoverImage(ctx, vaultArtwork.image, THUMB_WIDTH, THUMB_HEIGHT);
+  } else if (hasReadyCustomBg && customBgImage) {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, THUMB_WIDTH, THUMB_HEIGHT);
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1.0;
+    ctx.filter = 'none';
+    drawCoverImage(ctx, customBgImage, THUMB_WIDTH, THUMB_HEIGHT);
     ctx.restore();
   } else if (globalArtworkStudio && activeArtwork) {
     globalArtworkStudio.renderArtworkToCanvas(
@@ -628,22 +656,6 @@ export async function generateShivaThumbnail(
       { bass: 0.85, mid: 0.65, treble: 0.72 },
       2.4 + variantSeed * 1.1
     );
-  } else if (customBgImage && customBgImage.complete && customBgImage.naturalWidth > 0) {
-    drawCoverImage(ctx, customBgImage, THUMB_WIDTH, THUMB_HEIGHT);
-
-    // Subtle sacred glow highlight
-    const glow = ctx.createRadialGradient(
-      THUMB_WIDTH * 0.72,
-      THUMB_HEIGHT * 0.36,
-      24,
-      THUMB_WIDTH * 0.72,
-      THUMB_HEIGHT * 0.36,
-      420
-    );
-    glow.addColorStop(0, `${palette.glowPrimary}45`);
-    glow.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, THUMB_WIDTH, THUMB_HEIGHT);
   } else if (globalPack) {
     const matched = globalPack.matchAssetForSong(cleanTopic, detectedStyle);
     const activeSelection: ShivaAssetSelection = assetSelection ?? {
@@ -671,20 +683,28 @@ export async function generateShivaThumbnail(
     );
   }
 
-  // Dark contrast gradient overlay & cinematic outer vignette so text pops cleanly
-  const bottomScrim = ctx.createLinearGradient(0, THUMB_HEIGHT * 0.28, 0, THUMB_HEIGHT);
-  bottomScrim.addColorStop(0, 'rgba(4, 6, 13, 0.08)');
-  bottomScrim.addColorStop(0.45, 'rgba(4, 6, 13, 0.56)');
-  bottomScrim.addColorStop(1, 'rgba(3, 5, 10, 0.94)');
-  ctx.fillStyle = bottomScrim;
-  ctx.fillRect(0, 0, THUMB_WIDTH, THUMB_HEIGHT);
+  // Contrast gradient overlay (keep lightweight & lower-only on original uploaded photos so colors stay 100% pure)
+  if (isUploadedOriginalArt) {
+    const bottomTextScrim = ctx.createLinearGradient(0, THUMB_HEIGHT * 0.66, 0, THUMB_HEIGHT);
+    bottomTextScrim.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    bottomTextScrim.addColorStop(1, 'rgba(0, 0, 0, 0.72)');
+    ctx.fillStyle = bottomTextScrim;
+    ctx.fillRect(0, THUMB_HEIGHT * 0.66, THUMB_WIDTH, THUMB_HEIGHT * 0.34);
+  } else {
+    const bottomScrim = ctx.createLinearGradient(0, THUMB_HEIGHT * 0.28, 0, THUMB_HEIGHT);
+    bottomScrim.addColorStop(0, 'rgba(4, 6, 13, 0.08)');
+    bottomScrim.addColorStop(0.45, 'rgba(4, 6, 13, 0.56)');
+    bottomScrim.addColorStop(1, 'rgba(3, 5, 10, 0.94)');
+    ctx.fillStyle = bottomScrim;
+    ctx.fillRect(0, 0, THUMB_WIDTH, THUMB_HEIGHT);
 
-  const leftScrim = ctx.createLinearGradient(0, 0, THUMB_WIDTH * 0.82, 0);
-  leftScrim.addColorStop(0, 'rgba(4, 6, 13, 0.68)');
-  leftScrim.addColorStop(0.55, 'rgba(4, 6, 13, 0.25)');
-  leftScrim.addColorStop(1, 'rgba(4, 6, 13, 0)');
-  ctx.fillStyle = leftScrim;
-  ctx.fillRect(0, 0, THUMB_WIDTH, THUMB_HEIGHT);
+    const leftScrim = ctx.createLinearGradient(0, 0, THUMB_WIDTH * 0.82, 0);
+    leftScrim.addColorStop(0, 'rgba(4, 6, 13, 0.68)');
+    leftScrim.addColorStop(0.55, 'rgba(4, 6, 13, 0.25)');
+    leftScrim.addColorStop(1, 'rgba(4, 6, 13, 0)');
+    ctx.fillStyle = leftScrim;
+    ctx.fillRect(0, 0, THUMB_WIDTH, THUMB_HEIGHT);
+  }
 
   // Subtle preset accent top-edge rim
   if (presetId === 'cosmic-neon') {

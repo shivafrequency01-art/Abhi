@@ -71,6 +71,7 @@ import {
   getVaultStats,
   loadVaultArtworkById,
   pickLeastUsedVaultArtwork,
+  updateVaultArtworkBlendMode,
 } from './utils/shivaArtVault';
 import { getSignatureArtworkForArchetype, SHIVA_1200_ENGINE } from './utils/shiva1200Engine';
 import { OUTRO_DURATION_SEC, renderShivaOutroFrame } from './utils/shivaOutroRenderer';
@@ -620,6 +621,7 @@ export default function App() {
         artworkStudioName: artworkStudioNameRef.current ?? null,
         activeArtworkId: activeArtworkRef.current?.id ?? null,
         vaultArtworkId: activeVaultArtworkRef.current?.meta.id ?? null,
+        vaultBlendMode: activeVaultArtworkRef.current?.meta.blendMode ?? 'normal',
         enableIntro: enableIntroRef.current,
         enableOutro: enableOutroRef.current,
       }),
@@ -1839,6 +1841,35 @@ export default function App() {
     }
   }, []);
 
+  const handleToggleVaultBlendMode = useCallback(
+    async (id: string, blendMode: 'normal' | 'screen') => {
+      try {
+        const updatedMeta = await updateVaultArtworkBlendMode(id, blendMode);
+        const cur = activeVaultArtworkRef.current;
+        if (cur && cur.meta.id === id) {
+          const nextLoaded: LoadedVaultArtwork = {
+            ...cur,
+            meta: updatedMeta ?? {
+              ...cur.meta,
+              blendMode,
+              hasDarkBg: blendMode === 'screen',
+            },
+          };
+          activeVaultArtworkRef.current = nextLoaded;
+          setActiveVaultArtwork(nextLoaded);
+          visualizerRef.current?.setVaultArtwork(nextLoaded);
+          drawCurrentCanvasFrame();
+        }
+      } catch (err) {
+        showBanner(
+          'error',
+          err instanceof Error ? err.message : 'Failed to update artwork blend mode.'
+        );
+      }
+    },
+    [drawCurrentCanvasFrame, showBanner]
+  );
+
   const handleSelectSceneMode = useCallback(
     (mode: DivineSceneMode) => {
       applyActiveVaultArtwork(null);
@@ -2265,7 +2296,7 @@ export default function App() {
               <span className="text-[#FF8C38] font-medium shrink-0">Active Shiva Art:</span>
               <span className="text-white font-medium truncate min-w-0 flex-1">
                 {activeVaultArtwork
-                  ? `${activeVaultArtwork.meta.name} (${activeVaultArtwork.meta.hasDarkBg ? 'Black-BG Screen' : 'Full Frame'})`
+                  ? `${activeVaultArtwork.meta.name} (${activeVaultArtwork.meta.blendMode === 'screen' ? 'Black-BG Screen' : 'Original Colors'})`
                   : activeArtwork
                     ? `${activeArtwork.code} · ${activeArtwork.title} (${activeArtwork.subtitle})`
                     : 'Meditating Golden Silhouette Shiva'}
@@ -2429,6 +2460,7 @@ export default function App() {
           onShuffleVaultArtwork={handleShuffleVaultArtwork}
           onClearArtVault={handleClearArtVault}
           onToggleVaultAutoPick={handleToggleVaultAutoPick}
+          onToggleVaultBlendMode={handleToggleVaultBlendMode}
           onLoadAssetPackHtml={handleLoadAssetPackHtml}
           onClearAssetPack={handleClearAssetPack}
           onSelectAssetCombo={handleSelectAssetCombo}

@@ -15,10 +15,7 @@ import {
   StudioSettings,
 } from '../types/studio';
 import { renderDivineScene } from '../utils/divineScenes';
-import {
-  renderArtworkForegroundToCanvas,
-  SHIVA_1200_ENGINE,
-} from '../utils/shiva1200Engine';
+import { SHIVA_1200_ENGINE } from '../utils/shiva1200Engine';
 import {
   drawVectorSacredCrest,
   drawVectorTrishulIcon,
@@ -349,24 +346,38 @@ export class ShivaVisualizerEngine {
         this.vaultArtwork.image.complete &&
         this.vaultArtwork.image.naturalWidth > 0
     );
-    const hasArtworkStudio = !hasVaultArtwork && Boolean(this.artworkStudio && this.activeArtwork);
+    const isVaultScreenMode = Boolean(
+      hasVaultArtwork && this.vaultArtwork?.meta.blendMode === 'screen'
+    );
+    const isUploadedOriginalMode =
+      (hasVaultArtwork && !isVaultScreenMode) || (!hasVaultArtwork && hasCustomBackgrounds);
+    const hasArtworkStudio =
+      !hasVaultArtwork && !hasCustomBackgrounds && Boolean(this.artworkStudio && this.activeArtwork);
     const hasAssetPack =
-      !hasVaultArtwork && !hasArtworkStudio && Boolean(this.assetPack && this.assetPackSelection);
+      !hasVaultArtwork &&
+      !hasCustomBackgrounds &&
+      !hasArtworkStudio &&
+      Boolean(this.assetPack && this.assetPackSelection);
 
     if (hasVaultArtwork && this.vaultArtwork) {
-      this.drawVaultCosmicBackdrop(
-        ctx,
-        width,
-        height,
-        cx,
-        cy,
-        minDim,
-        bassForce,
-        palette,
-        chapter
-      );
-    } else if (hasCustomBackgrounds && hasArtworkStudio && this.activeArtwork) {
-      // User uploaded custom background images: animate Ken Burns custom image beneath Shiva artwork!
+      if (isVaultScreenMode) {
+        this.drawVaultCosmicBackdrop(
+          ctx,
+          width,
+          height,
+          cx,
+          cy,
+          minDim,
+          bassForce,
+          palette,
+          chapter
+        );
+      } else {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, width, height);
+      }
+    } else if (hasCustomBackgrounds) {
+      // Uploaded custom images render directly onto pure #000000 with 100% original colors
       const tempoMult = settings.visualDna?.energySignature.tempoMultiplier ?? 1;
       const slotSec = Math.max(7.0, 11.0 / tempoMult);
       const fadeSec = 1.8;
@@ -381,7 +392,7 @@ export class ShivaVisualizerEngine {
           ? (localSec - (slotSec - fadeSec)) / fadeSec
           : 0;
 
-      ctx.fillStyle = '#05070E';
+      ctx.fillStyle = '#000000';
       ctx.fillRect(0, 0, width, height);
       this.drawKenBurnsImage(
         ctx,
@@ -403,36 +414,6 @@ export class ShivaVisualizerEngine {
           Math.max(0, (localSec - (slotSec - fadeSec)) / slotSec),
           bassForce,
           crossfadeAlpha
-        );
-      }
-
-      // Soft dark vignette so Shiva silhouette and typography pop over custom image
-      const scrim = ctx.createRadialGradient(
-        cx,
-        cy,
-        minDim * 0.1,
-        cx,
-        cy,
-        Math.max(width, height) * 0.78
-      );
-      scrim.addColorStop(0, 'rgba(4, 6, 13, 0.28)');
-      scrim.addColorStop(0.65, 'rgba(4, 6, 13, 0.56)');
-      scrim.addColorStop(1, 'rgba(3, 5, 10, 0.84)');
-      ctx.fillStyle = scrim;
-      ctx.fillRect(0, 0, width, height);
-
-      if (this.artworkStudio === SHIVA_1200_ENGINE) {
-        renderArtworkForegroundToCanvas(
-          ctx,
-          width,
-          height,
-          this.activeArtwork,
-          {
-            bass: Math.min(1, this.smoothBass * chapter.glowBoost),
-            mid: Math.min(1, this.smoothMid * (0.9 + chapter.secondaryAccentAlpha * 0.25)),
-            treble: this.smoothTreble,
-          },
-          timeSec
         );
       }
     } else if (hasArtworkStudio && this.artworkStudio && this.activeArtwork) {
@@ -476,7 +457,7 @@ export class ShivaVisualizerEngine {
         ctx.restore();
       }
     } else {
-      // Layer 1: Dynamic Backdrop (15 Cosmic/Temple/Himalayan Gradients OR Ken Burns Images + Chapter Scene Crossfade)
+      // Layer 1: Dynamic Backdrop + Built-in Divine Scene
       this.drawBackgroundAndDivineScene(
         ctx,
         width,
@@ -508,7 +489,7 @@ export class ShivaVisualizerEngine {
     this.mandalaAngle += clampedDt * preset.mandalaSpeed * speedFactor * (1 + this.smoothMid * 1.35);
 
     if (hasVaultArtwork && this.vaultArtwork) {
-      if (settings.enableGodRays) {
+      if (isVaultScreenMode && settings.enableGodRays) {
         this.godRayAngle +=
           clampedDt * (0.14 + this.smoothMid * 0.35) * chapter.rotationSpeedMultiplier;
         this.drawVolumetricGodRays(
@@ -537,6 +518,29 @@ export class ShivaVisualizerEngine {
         chapter
       );
 
+      if (allowParticles) {
+        if (this.lightningBolts.length > 0) {
+          this.updateAndDrawLightning(ctx, clampedDt, palette, settings);
+        }
+        this.updateAndDrawParticles(
+          ctx,
+          width,
+          height,
+          cx,
+          cy,
+          clampedDt,
+          activeParticleMode,
+          palette,
+          settings,
+          bassForce,
+          chapter
+        );
+      }
+    } else if (hasCustomBackgrounds) {
+      // Keep uploaded image 100% crisp without heavy tint/vignette/procedural figure over it
+      if (settings.enableMandalaOverlay === true) {
+        this.drawMandalaAccentRing(ctx, cx, cy, minDim, palette, bassForce, chapter);
+      }
       if (allowParticles) {
         if (this.lightningBolts.length > 0) {
           this.updateAndDrawLightning(ctx, clampedDt, palette, settings);
@@ -676,7 +680,7 @@ export class ShivaVisualizerEngine {
       bassForce,
       null,
       chapter,
-      hasArtworkStudio || hasVaultArtwork ? 1.55 : 1
+      hasArtworkStudio || hasVaultArtwork || hasCustomBackgrounds ? 1.55 : 1
     );
 
     ctx.restore(); // End recoil transform
@@ -688,7 +692,17 @@ export class ShivaVisualizerEngine {
 
     // Crisp Typography + Mantra Overlay
     if (settings.showOverlay) {
-      this.drawTypographyOverlay(ctx, width, height, minDim, timeSec, palette, settings, bassForce);
+      this.drawTypographyOverlay(
+        ctx,
+        width,
+        height,
+        minDim,
+        timeSec,
+        palette,
+        settings,
+        bassForce,
+        isUploadedOriginalMode
+      );
     }
 
     ctx.restore();
@@ -751,6 +765,27 @@ export class ShivaVisualizerEngine {
     const ih = img.naturalHeight || img.height;
     if (!iw || !ih) return;
 
+    const useBlackBgScreen = artwork.meta.blendMode === 'screen';
+
+    if (!useBlackBgScreen) {
+      // 100% Original Colors mode: pure source-over, alpha 1.0, filter none on #000000 with subtle beat zoom
+      const bassZoom = 1 + Math.min(0.06, bassForce * 0.04);
+      const baseScale = Math.max(width / iw, height / ih);
+      const drawW = iw * baseScale * bassZoom;
+      const drawH = ih * baseScale * bassZoom;
+      const drawX = (width - drawW) * 0.5;
+      const drawY = (height - drawH) * 0.45;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1.0;
+      ctx.filter = 'none';
+      ctx.drawImage(img, drawX, drawY, drawW, drawH);
+      ctx.restore();
+      return;
+    }
+
+    // Optional Black-BG Screen mode (manual toggle for pure vector logos on black)
     const bassPulse = 1 + Math.min(0.08, bassForce * 0.055);
     const kenBurnsZoom = 1.04 + Math.sin(timeSec * 0.34) * 0.032;
     const baseScale = Math.max(width / iw, height / ih);
@@ -762,7 +797,6 @@ export class ShivaVisualizerEngine {
     const drawX = (width - drawW) * 0.5 + Math.cos(timeSec * 0.24) * maxPanX;
     const drawY = (height - drawH) * 0.44 + Math.sin(timeSec * 0.19) * maxPanY;
 
-    // Dynamic pulsing divine aura ring behind Lord Shiva
     const auraR = minDim * (0.28 + Math.min(0.08, bassForce * 0.055)) * bassPulse;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -792,32 +826,11 @@ export class ShivaVisualizerEngine {
     ctx.stroke();
     ctx.restore();
 
-    // Draw Shiva artwork (screen blending melts pure black backgrounds into cosmic rays!)
     ctx.save();
-    if (artwork.meta.hasDarkBg) {
-      ctx.globalCompositeOperation = 'screen';
-      ctx.globalAlpha = 0.96;
-      ctx.drawImage(img, drawX, drawY, drawW, drawH);
-    } else {
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = 0.95;
-      ctx.drawImage(img, drawX, drawY, drawW, drawH);
-
-      // Soft cinematic edge vignette so full-frame artworks melt smoothly into reactive borders
-      const edgeVig = ctx.createRadialGradient(
-        cx,
-        cy,
-        minDim * 0.24,
-        cx,
-        cy,
-        Math.max(width, height) * 0.76
-      );
-      edgeVig.addColorStop(0, 'rgba(0,0,0,0)');
-      edgeVig.addColorStop(0.7, 'rgba(5, 7, 14, 0.28)');
-      edgeVig.addColorStop(1, 'rgba(4, 6, 12, 0.78)');
-      ctx.fillStyle = edgeVig;
-      ctx.fillRect(0, 0, width, height);
-    }
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = 0.96;
+    ctx.filter = 'none';
+    ctx.drawImage(img, drawX, drawY, drawW, drawH);
     ctx.restore();
   }
 
@@ -836,20 +849,23 @@ export class ShivaVisualizerEngine {
     if (!mediaW || !mediaH || alpha <= 0.005) return;
 
     const baseScale = Math.max(width / mediaW, height / mediaH);
-    const kenBurnsZoom = 1.04 + slotProgress * 0.09 + Math.min(0.08, bassForce * 0.04);
-    const drawW = mediaW * baseScale * kenBurnsZoom;
-    const drawH = mediaH * baseScale * kenBurnsZoom;
+    const hasMultiple = this.customBgImages.length > 1;
+    const zoom = 1 + Math.min(0.06, bassForce * 0.04) + (hasMultiple ? slotProgress * 0.04 : 0);
+    const drawW = mediaW * baseScale * zoom;
+    const drawH = mediaH * baseScale * zoom;
 
     const panDirX = imageIndex % 2 === 0 ? 1 : -1;
     const panDirY = imageIndex % 3 === 0 ? 1 : -1;
-    const maxPanX = Math.max(0, (drawW - width) * 0.42);
-    const maxPanY = Math.max(0, (drawH - height) * 0.42);
-    const panProgress = slotProgress - 0.5;
+    const maxPanX = Math.max(0, (drawW - width) * 0.35);
+    const maxPanY = Math.max(0, (drawH - height) * 0.35);
+    const panProgress = hasMultiple ? slotProgress - 0.5 : 0;
     const drawX = (width - drawW) * 0.5 + panDirX * panProgress * maxPanX + this.shakeX * 0.4;
-    const drawY = (height - drawH) * 0.5 + panDirY * panProgress * maxPanY + this.shakeY * 0.4;
+    const drawY = (height - drawH) * 0.45 + panDirY * panProgress * maxPanY + this.shakeY * 0.4;
 
     ctx.save();
-    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = alpha >= 0.999 ? 1.0 : Math.max(0, Math.min(1, alpha));
+    ctx.filter = 'none';
     ctx.drawImage(img, drawX, drawY, drawW, drawH);
     ctx.restore();
   }
@@ -2215,7 +2231,8 @@ export class ShivaVisualizerEngine {
     timeSec: number,
     palette: ResolvedPalette,
     settings: StudioSettings,
-    bassForce: number
+    bassForce: number,
+    isUploadedOriginalMode = false
   ): void {
     const title = stripCanvasUnsafeEmojis(settings.trackTitle || '');
     const subtitle = stripCanvasUnsafeEmojis(settings.channelSubtitle || 'SHIVA FREQUENCY');
@@ -2256,8 +2273,8 @@ export class ShivaVisualizerEngine {
     drawVectorTrishulIcon(ctx, width * 0.5 + trishulOffset, brandCenterY, trishulSize, '#FBBF24');
     ctx.restore();
 
-    // 2. Cached Scrim + Track Title + Channel Subtitle (Larger & More Prominent)
-    const titleKey = `${width}x${height}|${title}|${subtitle}|${palette.primaryColor}|${palette.secondaryColor}|${palette.accentColor}|${glowQ}|${fontLoadedFlag}`;
+    // 2. Cached Track Title + Channel Subtitle (no full-screen haze overlay on original images)
+    const titleKey = `${width}x${height}|${title}|${subtitle}|${palette.primaryColor}|${palette.secondaryColor}|${palette.accentColor}|${glowQ}|${fontLoadedFlag}|${isUploadedOriginalMode ? 1 : 0}`;
     if (titleKey !== this.titleCacheKey || !this.titleCacheCanvas) {
       this.titleCacheKey = titleKey;
       const topY = Math.max(0, Math.floor(anchorY - minDim * 0.18));
@@ -2274,24 +2291,26 @@ export class ShivaVisualizerEngine {
         tCtx.textAlign = 'center';
         tCtx.textBaseline = 'middle';
 
-        const scrimGrad = tCtx.createRadialGradient(
-          width * 0.5,
-          localAnchorY + minDim * 0.02,
-          minDim * 0.05,
-          width * 0.5,
-          localAnchorY + minDim * 0.02,
-          width * 0.48
-        );
-        scrimGrad.addColorStop(0, 'rgba(4, 6, 12, 0.75)');
-        scrimGrad.addColorStop(1, 'rgba(4, 6, 12, 0)');
-        tCtx.fillStyle = scrimGrad;
-        tCtx.fillRect(0, 0, width, boxH);
+        if (!isUploadedOriginalMode) {
+          const scrimGrad = tCtx.createRadialGradient(
+            width * 0.5,
+            localAnchorY + minDim * 0.02,
+            minDim * 0.05,
+            width * 0.5,
+            localAnchorY + minDim * 0.02,
+            width * 0.48
+          );
+          scrimGrad.addColorStop(0, 'rgba(4, 6, 12, 0.75)');
+          scrimGrad.addColorStop(1, 'rgba(4, 6, 12, 0)');
+          tCtx.fillStyle = scrimGrad;
+          tCtx.fillRect(0, 0, width, boxH);
+        }
 
         if (title) {
           const titleSize = Math.round(minDim * (isPortrait ? 0.065 : 0.058)); // 32px-42px bold (~2.2x larger)
           tCtx.font = `700 ${titleSize}px "Cinzel", Georgia, serif`;
-          tCtx.shadowColor = 'rgba(0, 0, 0, 0.95)';
-          tCtx.shadowBlur = 16 * settings.glowStrength;
+          tCtx.shadowColor = 'rgba(0, 0, 0, 0.96)';
+          tCtx.shadowBlur = isUploadedOriginalMode ? 20 : 16 * settings.glowStrength;
           tCtx.fillStyle = '#FFFFFF';
           tCtx.fillText(title, width * 0.5, localAnchorY - minDim * 0.015, width * 0.90);
         }
@@ -2300,8 +2319,8 @@ export class ShivaVisualizerEngine {
           const subSize = Math.round(minDim * (isPortrait ? 0.028 : 0.024));
           const subY = localAnchorY + minDim * (isPortrait ? 0.062 : 0.058);
           tCtx.font = `700 ${subSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
-          tCtx.shadowColor = palette.secondaryColor;
-          tCtx.shadowBlur = 10 * settings.glowStrength;
+          tCtx.shadowColor = isUploadedOriginalMode ? 'rgba(0, 0, 0, 0.95)' : palette.secondaryColor;
+          tCtx.shadowBlur = isUploadedOriginalMode ? 14 : 10 * settings.glowStrength;
           tCtx.fillStyle = palette.accentColor;
 
           const tracked = subtitle.toUpperCase().split('').join('\u200A');

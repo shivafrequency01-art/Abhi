@@ -45,6 +45,7 @@ export interface ShivaVaultArtworkMeta {
   usedCount: number;
   lastUsedAt: number | null;
   hasDarkBg: boolean;
+  blendMode?: 'normal' | 'screen';
 }
 
 export interface ShivaVaultStats {
