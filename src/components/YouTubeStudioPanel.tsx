@@ -663,7 +663,7 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
       setWaitingForRenderNotice(false);
 
       if (!renderedVideo) {
-        const msg = 'No rendered video found. Click "Render Video for Upload" above first.';
+        const msg = 'No rendered video found. Click "Start Render Video" first.';
         setUploadError(msg);
         onNotify('error', msg);
         return;
@@ -826,8 +826,8 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
       : null;
 
     return (
-      <aside className="order-3 w-full lg:w-[320px] xl:w-[355px] shrink-0 border-t lg:border-t-0 lg:border-l border-white/10 bg-[#0A0E18]/85 backdrop-blur-xl flex flex-col lg:h-full lg:min-h-0 lg:overflow-y-auto studio-scroll">
-        <div className="p-5 space-y-5">
+      <aside className="order-4 lg:order-none lg:col-auto lg:col-end-[-1] lg:row-start-1 lg:row-span-2 w-full max-w-full lg:w-[320px] xl:w-[355px] shrink-0 border-t lg:border-t-0 lg:border-l border-white/10 bg-[#0A0E18]/85 backdrop-blur-xl flex flex-col lg:h-full lg:min-h-0 lg:overflow-y-auto studio-scroll">
+        <div className="p-4 sm:p-5 space-y-5">
           {/* Panel Header */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -1117,7 +1117,7 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                   <div className="flex items-center gap-2 text-[#00F0FF] font-medium min-w-0">
                     <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                     <span className="truncate font-mono tabular-nums">
-                      Auto-Rendering Video: {exportProgress}%...
+                      Rendering Video: {exportProgress}%...
                     </span>
                   </div>
                   <button
@@ -1198,18 +1198,18 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                   }`}
                 >
                   {renderCancelled
-                    ? 'Render Cancelled — your track remains playable in the preview player. Re-render the current file or upload a new track below.'
-                    : 'Upload an MP4 or audio track to auto-render in the background, or start rendering the active track anytime.'}
+                    ? 'Render Cancelled — your track remains playable in the preview player. Click Start Render Video or upload a new track below.'
+                    : 'Ready when you are — preview and adjust your Shiva visuals first, then click Start Render Video.'}
                 </p>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     disabled={!hasAudio}
                     onClick={onRenderVideo}
-                    className="px-2.5 py-2 rounded-lg bg-[#FF6B00]/20 hover:bg-[#FF6B00]/30 border border-[#FF6B00]/45 disabled:opacity-40 disabled:cursor-not-allowed text-[11px] font-semibold text-orange-100 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    className="px-2.5 py-2 rounded-lg bg-[#FF6B00] hover:bg-[#FF8124] disabled:opacity-40 disabled:cursor-not-allowed text-[11px] font-semibold text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    <RotateCcw className="w-3.5 h-3.5 text-[#FF8C38] shrink-0" />
-                    <span className="truncate">Re-Render Current File</span>
+                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Start Render Video</span>
                   </button>
                   <button
                     type="button"
@@ -1222,7 +1222,7 @@ export const YouTubeStudioPanel: React.FC<YouTubeStudioPanelProps> = React.memo(
                     className="px-2.5 py-2 rounded-lg bg-[#00F0FF]/12 hover:bg-[#00F0FF]/22 border border-[#00F0FF]/35 text-[11px] font-semibold text-[#00F0FF] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Upload className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">Upload New MP4 / Audio</span>
+                    <span className="truncate">Upload MP4 / Audio</span>
                   </button>
                 </div>
               </div>

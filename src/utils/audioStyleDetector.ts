@@ -23,7 +23,7 @@ export const STYLE_VISUAL_MAP: Record<
 > = {
   'Heavy Bass Trap': {
     presetId: 'tandav-fire',
-    visualizerStyle: 'both',
+    visualizerStyle: 'circular',
     shortTag: 'Heavy Bass Trap',
   },
   'Aggressive Hip-Hop & Rap': {
@@ -33,7 +33,7 @@ export const STYLE_VISUAL_MAP: Record<
   },
   'Cosmic Psy-Trance': {
     presetId: 'cosmic-neon',
-    visualizerStyle: 'both',
+    visualizerStyle: 'circular',
     shortTag: 'Cosmic Psy-Trance',
   },
   'Cinematic Tandav Orchestral': {

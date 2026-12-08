@@ -16,6 +16,15 @@ import {
 } from '../types/studio';
 import { renderDivineScene } from '../utils/divineScenes';
 import {
+  renderArtworkForegroundToCanvas,
+  SHIVA_1200_ENGINE,
+} from '../utils/shiva1200Engine';
+import {
+  drawVectorSacredCrest,
+  drawVectorTrishulIcon,
+  stripCanvasUnsafeEmojis,
+} from '../utils/canvasVectorSymbols';
+import {
   ChapterEvolutionState,
   COSMIC_BACKDROP_GRADIENTS,
   getChapterEvolution,
@@ -266,21 +275,29 @@ export class ShivaVisualizerEngine {
     const bassSpike = rawMetrics.bass - this.prevBass;
     this.prevBass = rawMetrics.bass;
 
+    const allowShockwaves =
+      settings.enableChromaticDrop || settings.enableMandalaOverlay === true;
     if (
       (rawMetrics.bass > preset.beatThreshold || bassSpike > 0.14) &&
       timeSec - this.lastBeatTime > 0.2 &&
       rawMetrics.bass > 0.28
     ) {
       this.lastBeatTime = timeSec;
-      this.shakeEnergy = Math.min(1.45, (rawMetrics.bass - preset.beatThreshold * 0.65) * 1.45);
-      this.chromaticEnergy = 1.0;
-      this.shockwaves.push({
-        radius: minDim * 0.14,
-        maxRadius: Math.max(width, height) * 0.65,
-        alpha: 0.88,
-        lineWidth: 2.5 + bassForce * 2.8,
-        color: this.shockwaves.length % 2 === 0 ? palette.primaryColor : palette.accentColor,
-      });
+      if (settings.enableCameraShake === true) {
+        this.shakeEnergy = Math.min(1.45, (rawMetrics.bass - preset.beatThreshold * 0.65) * 1.45);
+      }
+      if (settings.enableChromaticDrop) {
+        this.chromaticEnergy = 1.0;
+      }
+      if (allowShockwaves) {
+        this.shockwaves.push({
+          radius: minDim * 0.14,
+          maxRadius: Math.max(width, height) * 0.65,
+          alpha: 0.88,
+          lineWidth: 2.5 + bassForce * 2.8,
+          color: this.shockwaves.length % 2 === 0 ? palette.primaryColor : palette.accentColor,
+        });
+      }
     }
 
     const activeParticleMode: DivineParticleMode =
@@ -293,7 +310,9 @@ export class ShivaVisualizerEngine {
             ? 'golden-diyas'
             : 'rudra-embers');
 
-    const allowLightning = preset.lightningEnabled || activeParticleMode === 'vajra-lightning';
+    const allowParticles = settings.enableExtraParticles === true;
+    const allowLightning =
+      allowParticles && (preset.lightningEnabled || activeParticleMode === 'vajra-lightning');
     if (
       allowLightning &&
       (rawMetrics.treble > 0.54 || rawMetrics.bass > 0.62 || bassSpike > 0.16) &&
@@ -303,22 +322,27 @@ export class ShivaVisualizerEngine {
       this.spawnLightning(width, height);
     }
 
-    // Smooth damped harmonic recoil & chromatic decay
+    // Smooth damped harmonic recoil & chromatic decay (camera shake OFF by default unless user toggles it)
     this.shakeEnergy *= Math.exp(-clampedDt * 12);
     this.chromaticEnergy *= Math.exp(-clampedDt * 9);
-    const genreShakeScale =
-      dna?.visualizerGenreMode === 'vajra-bars'
-        ? 1.15
-        : dna?.visualizerGenreMode === 'meditation-rings'
-          ? 0.15
-          : preset.cameraShakeAmount;
-    const shakePx = this.shakeEnergy * 15 * genreShakeScale * settings.bassPulseIntensity;
-    this.shakeX = Math.sin(timeSec * 36) * shakePx;
-    this.shakeY = Math.cos(timeSec * 29) * shakePx * 0.75;
+    if (settings.enableCameraShake === true) {
+      const genreShakeScale = Math.max(0.5, preset.cameraShakeAmount || 0.75);
+      const shakePx = this.shakeEnergy * 14 * genreShakeScale * settings.bassPulseIntensity;
+      this.shakeX = Math.sin(timeSec * 36) * shakePx;
+      this.shakeY = Math.cos(timeSec * 29) * shakePx * 0.75;
+    } else {
+      this.shakeEnergy = 0;
+      this.shakeX = 0;
+      this.shakeY = 0;
+    }
 
     ctx.save();
     ctx.clearRect(0, 0, width, height);
 
+    const readyCustomImages = this.customBgImages.filter(
+      (img) => img && img.complete && img.naturalWidth > 0
+    );
+    const hasCustomBackgrounds = readyCustomImages.length > 0;
     const hasVaultArtwork = Boolean(
       this.vaultArtwork &&
         this.vaultArtwork.image &&
@@ -341,6 +365,76 @@ export class ShivaVisualizerEngine {
         palette,
         chapter
       );
+    } else if (hasCustomBackgrounds && hasArtworkStudio && this.activeArtwork) {
+      // User uploaded custom background images: animate Ken Burns custom image beneath Shiva artwork!
+      const tempoMult = settings.visualDna?.energySignature.tempoMultiplier ?? 1;
+      const slotSec = Math.max(7.0, 11.0 / tempoMult);
+      const fadeSec = 1.8;
+      const totalPos = Math.max(0, timeSec) / slotSec;
+      const slotIndex = Math.floor(totalPos);
+      const localSec = (totalPos - slotIndex) * slotSec;
+      const slotProgress = localSec / slotSec;
+      const idxA = slotIndex % readyCustomImages.length;
+      const idxB = (idxA + 1) % readyCustomImages.length;
+      const crossfadeAlpha =
+        readyCustomImages.length > 1 && localSec > slotSec - fadeSec
+          ? (localSec - (slotSec - fadeSec)) / fadeSec
+          : 0;
+
+      ctx.fillStyle = '#05070E';
+      ctx.fillRect(0, 0, width, height);
+      this.drawKenBurnsImage(
+        ctx,
+        readyCustomImages[idxA],
+        width,
+        height,
+        idxA,
+        slotProgress,
+        bassForce,
+        1 - crossfadeAlpha
+      );
+      if (crossfadeAlpha > 0.005 && readyCustomImages.length > 1) {
+        this.drawKenBurnsImage(
+          ctx,
+          readyCustomImages[idxB],
+          width,
+          height,
+          idxB,
+          Math.max(0, (localSec - (slotSec - fadeSec)) / slotSec),
+          bassForce,
+          crossfadeAlpha
+        );
+      }
+
+      // Soft dark vignette so Shiva silhouette and typography pop over custom image
+      const scrim = ctx.createRadialGradient(
+        cx,
+        cy,
+        minDim * 0.1,
+        cx,
+        cy,
+        Math.max(width, height) * 0.78
+      );
+      scrim.addColorStop(0, 'rgba(4, 6, 13, 0.28)');
+      scrim.addColorStop(0.65, 'rgba(4, 6, 13, 0.56)');
+      scrim.addColorStop(1, 'rgba(3, 5, 10, 0.84)');
+      ctx.fillStyle = scrim;
+      ctx.fillRect(0, 0, width, height);
+
+      if (this.artworkStudio === SHIVA_1200_ENGINE) {
+        renderArtworkForegroundToCanvas(
+          ctx,
+          width,
+          height,
+          this.activeArtwork,
+          {
+            bass: Math.min(1, this.smoothBass * chapter.glowBoost),
+            mid: Math.min(1, this.smoothMid * (0.9 + chapter.secondaryAccentAlpha * 0.25)),
+            treble: this.smoothTreble,
+          },
+          timeSec
+        );
+      }
     } else if (hasArtworkStudio && this.artworkStudio && this.activeArtwork) {
       this.artworkStudio.renderArtworkToCanvas(
         ctx,
@@ -354,27 +448,6 @@ export class ShivaVisualizerEngine {
         },
         timeSec
       );
-
-      if (chapter.chapterIndex >= 1) {
-        const aura = ctx.createRadialGradient(
-          width * 0.5,
-          height * 0.48,
-          minDim * 0.14,
-          width * 0.5,
-          height * 0.48,
-          minDim * 0.68
-        );
-        aura.addColorStop(
-          0,
-          this.hexToRgba(this.activeArtwork.palette.primary, 0.08 * chapter.secondaryAccentAlpha)
-        );
-        aura.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.fillStyle = aura;
-        ctx.fillRect(0, 0, width, height);
-        ctx.restore();
-      }
     } else if (hasAssetPack && this.assetPack && this.assetPackSelection) {
       // Layer 1 & 3 from loaded SHIVA_ASSET_PACK, modulated by 4-Chapter progression
       this.assetPack.renderCompositeFrame(
@@ -464,47 +537,50 @@ export class ShivaVisualizerEngine {
         chapter
       );
 
-      if (this.lightningBolts.length > 0) {
-        this.updateAndDrawLightning(ctx, clampedDt, palette, settings);
+      if (allowParticles) {
+        if (this.lightningBolts.length > 0) {
+          this.updateAndDrawLightning(ctx, clampedDt, palette, settings);
+        }
+        this.updateAndDrawParticles(
+          ctx,
+          width,
+          height,
+          cx,
+          cy,
+          clampedDt,
+          activeParticleMode,
+          palette,
+          settings,
+          bassForce,
+          chapter
+        );
       }
-
-      this.updateAndDrawParticles(
-        ctx,
-        width,
-        height,
-        cx,
-        cy,
-        clampedDt,
-        activeParticleMode,
-        palette,
-        settings,
-        bassForce,
-        chapter
-      );
     } else if (!hasAssetPack && !hasArtworkStudio) {
-      // Volumetric God Rays behind Sacred Frame
+      // Volumetric God Rays behind Sacred Frame (only when explicitly enabled)
       if (settings.enableGodRays) {
         this.godRayAngle += clampedDt * (0.14 + this.smoothMid * 0.35) * chapter.rotationSpeedMultiplier;
         this.drawVolumetricGodRays(ctx, cx, cy, minDim, palette, settings, bassForce * chapter.glowBoost);
       }
 
-      // Layer 2: Sacred Geometry & Mandala Frame
-      const mandalaFrame: MandalaFrameType =
-        dna?.mandalaFrame ?? this.mapMotifToMandalaFrame(settings.geometryMotif);
-      this.drawSacredGeometryFrame(
-        ctx,
-        cx,
-        cy,
-        minDim,
-        timeSec,
-        palette,
-        settings,
-        bassForce,
-        mandalaFrame,
-        chapter
-      );
+      // Optional Sacred Geometry Mandala Frame (OFF by default to prevent visual clutter)
+      if (settings.enableMandalaOverlay === true) {
+        const mandalaFrame: MandalaFrameType =
+          dna?.mandalaFrame ?? this.mapMotifToMandalaFrame(settings.geometryMotif);
+        this.drawSacredGeometryFrame(
+          ctx,
+          cx,
+          cy,
+          minDim,
+          timeSec,
+          palette,
+          settings,
+          bassForce,
+          mandalaFrame,
+          chapter
+        );
+      }
 
-      // Layer 3: Central Divine Emblem (Manual uploaded logo OR Built-in Default Meditating Shiva / Trishul Silhouette)
+      // Layer 2: Central Divine Emblem (Manual uploaded logo OR Built-in Meditating Shiva / Trishul Silhouette)
       if (
         this.isManualEmblem &&
         this.emblemImage &&
@@ -527,55 +603,80 @@ export class ShivaVisualizerEngine {
         );
       }
 
-      if (this.lightningBolts.length > 0) {
-        this.updateAndDrawLightning(ctx, clampedDt, palette, settings);
+      if (allowParticles) {
+        if (this.lightningBolts.length > 0) {
+          this.updateAndDrawLightning(ctx, clampedDt, palette, settings);
+        }
+        this.updateAndDrawParticles(
+          ctx,
+          width,
+          height,
+          cx,
+          cy,
+          clampedDt,
+          activeParticleMode,
+          palette,
+          settings,
+          bassForce,
+          chapter
+        );
       }
-
-      // Layer 5: Song-Adaptive Particle Physics
-      this.updateAndDrawParticles(
-        ctx,
-        width,
-        height,
-        cx,
-        cy,
-        clampedDt,
-        activeParticleMode,
-        palette,
-        settings,
-        bassForce,
-        chapter
-      );
     } else {
-      // Even with SHIVA_ASSET_PACK loaded, keep secondary chapter ring accent + Vajra lightning flashes
-      this.drawMandalaAccentRing(ctx, cx, cy, minDim, palette, bassForce, chapter);
-      if (this.lightningBolts.length > 0) {
-        this.updateAndDrawLightning(ctx, clampedDt, palette, settings);
+      // Minimalist mode: only draw extra mandala accent ring or particles if user explicitly enabled them
+      if (settings.enableGodRays) {
+        this.godRayAngle += clampedDt * (0.14 + this.smoothMid * 0.35) * chapter.rotationSpeedMultiplier;
+        this.drawVolumetricGodRays(ctx, cx, cy, minDim, palette, settings, bassForce * chapter.glowBoost);
+      }
+      if (settings.enableMandalaOverlay === true) {
+        this.drawMandalaAccentRing(ctx, cx, cy, minDim, palette, bassForce, chapter);
+      }
+      if (allowParticles) {
+        if (this.lightningBolts.length > 0) {
+          this.updateAndDrawLightning(ctx, clampedDt, palette, settings);
+        }
+        this.updateAndDrawParticles(
+          ctx,
+          width,
+          height,
+          cx,
+          cy,
+          clampedDt,
+          activeParticleMode,
+          palette,
+          settings,
+          bassForce,
+          chapter
+        );
       }
     }
 
-    // Expanding Circular Shockwave Rings + Chromatic Drop Pulse
-    this.updateAndDrawShockwaves(ctx, cx, cy, clampedDt, settings);
+    // Expanding Circular Shockwave Rings + Chromatic Drop Pulse (only when enabled)
+    if (allowShockwaves && this.shockwaves.length > 0) {
+      this.updateAndDrawShockwaves(ctx, cx, cy, clampedDt, settings);
+    } else if (!allowShockwaves) {
+      this.shockwaves.length = 0;
+    }
 
     if (settings.enableChromaticDrop && this.chromaticEnergy > 0.04) {
       this.drawChromaticDropRing(ctx, cx, cy, minDim, palette, bassForce);
     }
 
-    // Layer 4: Genre-Specific Audio Spectrum Visualizer
+    // Layer 3: Single Clean Beat-Reactive Ring or Minimal Spectrum Bar
     this.drawVisualizer(
       ctx,
       width,
       height,
       cx,
-      hasArtworkStudio ? height * 0.48 : cy,
+      hasArtworkStudio ? height * 0.41 : cy,
       minDim,
       timeSec,
       timeData,
       palette,
       settings,
       bassForce,
-      hasArtworkStudio || hasVaultArtwork ? null : dna?.visualizerGenreMode ?? null,
+      null,
       chapter,
-      hasArtworkStudio || hasVaultArtwork ? 1.65 : 1
+      hasArtworkStudio || hasVaultArtwork ? 1.55 : 1
     );
 
     ctx.restore(); // End recoil transform
@@ -1469,11 +1570,7 @@ export class ShivaVisualizerEngine {
         ctx.arc(fx, fy, s * 0.075 * (1 + bassForce * 0.4), 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.fillStyle = '#FFF9E8';
-      ctx.font = `700 ${Math.round(s * 0.85)}px "Cinzel", serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('ॐ', 0, s * 0.04);
+      drawVectorSacredCrest(ctx, 0, s * 0.02, s * 0.9, palette.primaryColor, '#FFF9E8');
     } else if (emblemType === 'jyotirlinga-pillar') {
       // Infinite Light Jyotirlinga + Yonipeeth base
       const pillarGrad = ctx.createLinearGradient(0, -s * 0.85, 0, s * 0.55);
@@ -1538,12 +1635,8 @@ export class ShivaVisualizerEngine {
       ctx.arc(0, -s * 0.74, s * 0.14 * (1 + bassForce * 0.25), 0, Math.PI * 2);
       ctx.fill();
     } else {
-      // Pranava Om (ॐ)
-      ctx.fillStyle = '#FFF9E8';
-      ctx.font = `800 ${Math.round(s * 1.18)}px "Cinzel", "Noto Sans Devanagari", serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('ॐ', 0, s * 0.05);
+      // Pranava Sacred Crest (vector geometry, Android WebView safe)
+      drawVectorSacredCrest(ctx, 0, s * 0.02, s * 1.15, palette.primaryColor, '#FFF9E8');
     }
 
     ctx.restore();
@@ -1954,8 +2047,8 @@ export class ShivaVisualizerEngine {
     for (let i = 0; i < barCount; i++) {
       const halfIdx = i < barCount / 2 ? i : barCount - 1 - i;
       const binIdx = Math.min(SMOOTH_BINS - 1, Math.floor((halfIdx / (barCount / 2)) * 165) + 2);
-      const val = this.smoothBins[binIdx];
-      const barLen = Math.max(4, Math.pow(val, 1.15) * maxBarLen);
+      const val = Math.max(this.smoothBins[binIdx], 0.09 + 0.05 * Math.sin(i * 0.45));
+      const barLen = Math.max(5, Math.pow(val, 1.15) * maxBarLen);
       const angle = (i / barCount) * Math.PI * 2 - Math.PI / 2;
       const cos = Math.cos(angle);
       const sin = Math.sin(angle);
@@ -2033,8 +2126,8 @@ export class ShivaVisualizerEngine {
       ctx.fillStyle = this.hexToRgba(palette.primaryColor, 0.16 * settings.glowStrength);
       for (let i = 0; i < barCount; i++) {
         const binIdx = Math.min(SMOOTH_BINS - 1, Math.floor((i / barCount) * 185) + 2);
-        const val = this.smoothBins[binIdx];
-        const barH = Math.max(3, Math.pow(val, 1.12) * maxBarHeight);
+        const val = Math.max(this.smoothBins[binIdx], 0.1 + 0.07 * Math.sin(i * 0.35));
+        const barH = Math.max(6, Math.pow(val, 1.12) * maxBarHeight);
         const x = horizontalMargin + i * step + (step - barWidth) * 0.5;
         ctx.fillRect(x - 2, baseY - barH - 3, barWidth + 4, barH + 3);
       }
@@ -2043,8 +2136,8 @@ export class ShivaVisualizerEngine {
     ctx.fillStyle = grad;
     for (let i = 0; i < barCount; i++) {
       const binIdx = Math.min(SMOOTH_BINS - 1, Math.floor((i / barCount) * 185) + 2);
-      const val = this.smoothBins[binIdx];
-      const barH = Math.max(3, Math.pow(val, 1.12) * maxBarHeight);
+      const val = Math.max(this.smoothBins[binIdx], 0.1 + 0.07 * Math.sin(i * 0.35));
+      const barH = Math.max(6, Math.pow(val, 1.12) * maxBarHeight);
       const x = horizontalMargin + i * step + (step - barWidth) * 0.5;
       ctx.fillRect(x, baseY - barH, barWidth, barH);
     }
@@ -2077,8 +2170,8 @@ export class ShivaVisualizerEngine {
     for (let i = 0; i < samples; i++) {
       const mirrorIdx = Math.abs(i - samples / 2) / (samples / 2);
       const binIdx = Math.min(SMOOTH_BINS - 1, Math.floor(mirrorIdx * 155) + 2);
-      const val = this.smoothBins[binIdx];
-      const h = Math.max(2, val * amp * 1.1);
+      const val = Math.max(this.smoothBins[binIdx], 0.08 + 0.06 * Math.cos(mirrorIdx * 4));
+      const h = Math.max(4, val * amp * 1.1);
       const x = marginX + i * step;
       ctx.fillRect(x, waveY - h, barW, h * 2);
     }
@@ -2124,9 +2217,10 @@ export class ShivaVisualizerEngine {
     settings: StudioSettings,
     bassForce: number
   ): void {
-    const title = (settings.trackTitle || '').trim();
-    const subtitle = (settings.channelSubtitle || 'SHIVA FREQUENCY').trim();
-    const mantra = (settings.mantraCaption || 'ॐ OM NAMAH SHIVAYA ॐ').trim();
+    const title = stripCanvasUnsafeEmojis(settings.trackTitle || '');
+    const subtitle = stripCanvasUnsafeEmojis(settings.channelSubtitle || 'SHIVA FREQUENCY');
+    const mantra =
+      stripCanvasUnsafeEmojis(settings.mantraCaption || '') || 'OM NAMAH SHIVAYA';
 
     const isPortrait = height > width;
     const anchorY = isPortrait ? height * 0.74 : height * 0.75;
@@ -2134,10 +2228,10 @@ export class ShivaVisualizerEngine {
       typeof document !== 'undefined' && document.fonts?.check('700 24px "Cinzel"') ? '1' : '0';
     const glowQ = Math.round(settings.glowStrength * 10);
 
-    // 1. Large, Bold Top Branding ("🔱 SHIVA FREQUENCY") with Golden-White Gradient & Dark Drop Shadow
+    // 1. Large, Bold Top Branding ("SHIVA FREQUENCY" flanked by vector Trishuls, zero ?? emoji boxes)
     ctx.save();
     ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
+    ctx.textBaseline = 'middle';
     const brandSize = Math.round(minDim * (isPortrait ? 0.045 : 0.042)); // 36px-44px on 1280x720
     ctx.font = `800 ${brandSize}px "Cinzel", Georgia, serif`;
     ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
@@ -2151,10 +2245,15 @@ export class ShivaVisualizerEngine {
     brandGrad.addColorStop(1, '#F59E0B');
     ctx.fillStyle = brandGrad;
 
-    const brandStr = '🔱   SHIVA FREQUENCY   🔱';
-    const trackedBrand = brandStr.toUpperCase().split('').join('\u200A\u200A');
-    const brandY = Math.round(height * (isPortrait ? 0.035 : 0.045));
-    ctx.fillText(trackedBrand, width * 0.5, brandY, width * 0.92);
+    const brandStr = 'SHIVA FREQUENCY';
+    const trackedBrand = brandStr.split('').join('\u200A\u200A');
+    const brandCenterY = Math.round(height * (isPortrait ? 0.035 : 0.045) + brandSize * 0.5);
+    const measuredBrandW = Math.min(width * 0.76, ctx.measureText(trackedBrand).width);
+    ctx.fillText(trackedBrand, width * 0.5, brandCenterY, width * 0.76);
+    const trishulSize = Math.max(18, Math.round(brandSize * 0.9));
+    const trishulOffset = measuredBrandW * 0.5 + trishulSize * 0.95;
+    drawVectorTrishulIcon(ctx, width * 0.5 - trishulOffset, brandCenterY, trishulSize, '#FBBF24');
+    drawVectorTrishulIcon(ctx, width * 0.5 + trishulOffset, brandCenterY, trishulSize, '#FBBF24');
     ctx.restore();
 
     // 2. Cached Scrim + Track Title + Channel Subtitle (Larger & More Prominent)

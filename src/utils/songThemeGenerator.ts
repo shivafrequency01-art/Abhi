@@ -28,7 +28,7 @@ const CURATED_PALETTES: CuratedSongPalette[] = [
     bgGradientBottom: '#07090F',
     suggestedPreset: 'tandav-fire',
     suggestedMotif: 'trishul-lotus',
-    suggestedVisualizer: 'both',
+    suggestedVisualizer: 'circular',
     suggestedMantra: 'ॐ नमः शिवाय · हर हर महादेव',
   },
   {
@@ -64,7 +64,7 @@ const CURATED_PALETTES: CuratedSongPalette[] = [
     bgGradientBottom: '#04060D',
     suggestedPreset: 'cosmic-neon',
     suggestedMotif: 'cosmic-orbit',
-    suggestedVisualizer: 'both',
+    suggestedVisualizer: 'circular',
     suggestedMantra: 'शिवोहम शिवोहम · SHIVOHAM',
   },
   {
@@ -112,7 +112,7 @@ const CURATED_PALETTES: CuratedSongPalette[] = [
     bgGradientBottom: '#07080E',
     suggestedPreset: 'tandav-fire',
     suggestedMotif: 'kailash-chakra',
-    suggestedVisualizer: 'both',
+    suggestedVisualizer: 'circular',
     suggestedMantra: 'हर हर शम्भू',
   },
   {
@@ -136,7 +136,7 @@ const CURATED_PALETTES: CuratedSongPalette[] = [
     bgGradientBottom: '#07080F',
     suggestedPreset: 'tandav-fire',
     suggestedMotif: 'cosmic-orbit',
-    suggestedVisualizer: 'both',
+    suggestedVisualizer: 'circular',
     suggestedMantra: 'नटराज तांडव नृत्य',
   },
 ];

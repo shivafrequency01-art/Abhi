@@ -357,14 +357,21 @@ export async function generateAutoCenterLogo(options: {
   ctx.ellipse(0, 4, 11, 20, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Sacred ॐ (Om) Crest above Tripundra
-  ctx.font = '700 92px "Cinzel", Georgia, serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
+  // Sacred Crescent-Bindu Crest above Tripundra (vector geometry, Android WebView safe)
+  ctx.save();
   ctx.shadowColor = primary;
   ctx.shadowBlur = 18;
   ctx.fillStyle = accent;
-  ctx.fillText('ॐ', 0, -76);
+  ctx.beginPath();
+  ctx.arc(0, -82, 34, 0.18 * Math.PI, 0.82 * Math.PI);
+  ctx.arc(0, -90, 29, 0.82 * Math.PI, 0.18 * Math.PI, true);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.arc(0, -94, 9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 
   // Clean brand ring arc text at bottom
   ctx.shadowBlur = 0;

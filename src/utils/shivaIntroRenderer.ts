@@ -14,6 +14,11 @@
  * - Soft cinematic radial contrast scrim preserving background Shiva artwork visibility.
  */
 
+import {
+  drawVectorTrishulIcon,
+  stripCanvasUnsafeEmojis,
+} from './canvasVectorSymbols';
+
 export const INTRO_DURATION_SEC = 2.5;
 
 export interface IntroRenderOptions {
@@ -60,7 +65,9 @@ export function renderShivaIntroOverlay(
   const dividerProgress = Math.min(1, clampedElapsed / 0.6);
   const dividerEase = 1 - Math.pow(1 - dividerProgress, 3); // cubic ease out
 
-  const cleanTitle = (topicTitle || 'ॐ HAR HAR MAHADEV ॐ').trim().toUpperCase();
+  const cleanTitle = (
+    stripCanvasUnsafeEmojis(topicTitle) || 'HAR HAR MAHADEV'
+  ).toUpperCase();
 
   ctx.save();
   ctx.globalAlpha = masterAlpha;
@@ -123,8 +130,13 @@ export function renderShivaIntroOverlay(
   badgeGrad.addColorStop(1, '#FBBF24'); // Sacred Gold
   ctx.fillStyle = badgeGrad;
 
-  const badgeStr = '🔱   SHIVA FREQUENCY PRESENTS   🔱';
-  ctx.fillText(badgeStr, cx, badgeY, width * 0.90);
+  const badgeStr = 'SHIVA FREQUENCY PRESENTS';
+  const badgeTextW = Math.min(width * 0.78, ctx.measureText(badgeStr).width);
+  ctx.fillText(badgeStr, cx, badgeY, width * 0.78);
+  const iconSize = Math.max(16, Math.round(badgeSize * 0.95));
+  const iconOffset = badgeTextW * 0.5 + iconSize * 0.9;
+  drawVectorTrishulIcon(ctx, cx - iconOffset, badgeY, iconSize, '#38BDF8');
+  drawVectorTrishulIcon(ctx, cx + iconOffset, badgeY, iconSize, '#FBBF24');
   ctx.restore();
 
   // 5. Expanding Golden Divider Line with Center Sacred Diamond

@@ -11,6 +11,9 @@ import {
   Download,
   RotateCcw,
   X,
+  Bell,
+  Sparkles,
+  Video,
 } from 'lucide-react';
 import { AudioEngine } from './audio/AudioEngine';
 import { ShivaVisualizerEngine } from './canvas/ShivaVisualizerEngine';
@@ -69,7 +72,7 @@ import {
   loadVaultArtworkById,
   pickLeastUsedVaultArtwork,
 } from './utils/shivaArtVault';
-import { SHIVA_1200_ENGINE } from './utils/shiva1200Engine';
+import { getSignatureArtworkForArchetype, SHIVA_1200_ENGINE } from './utils/shiva1200Engine';
 import { OUTRO_DURATION_SEC, renderShivaOutroFrame } from './utils/shivaOutroRenderer';
 import { INTRO_DURATION_SEC, renderShivaIntroOverlay } from './utils/shivaIntroRenderer';
 
@@ -85,6 +88,32 @@ const MOTIF_TO_MANDALA: Record<GeometryMotif, MandalaFrameType> = {
   'cosmic-orbit': 'shockwave-ripples',
 };
 
+const SCENE_TO_ARCHETYPE: Record<string, string> = {
+  'mahakal-agni': 'mahakal-inferno',
+  'nataraja-tandav': 'nataraja-tandav',
+  'adiyogi-kailash': 'adiyogi-kailash',
+  'jyotirlinga-temple': 'jyotirlinga-sanctum',
+  'cosmic-om-mandala': 'pranava-om',
+  'trishul-storm': 'trishul-lightning',
+  'kundalini-chakras': 'cosmic-shivshakti',
+  'kashi-ganga-aarti': 'gangadharesha-flow',
+};
+
+const PRESET_TO_ARCHETYPE: Record<MoodPresetId, string> = {
+  'tandav-fire': 'nataraja-tandav',
+  'mahakal-storm': 'kalabhairava-fury',
+  'kailash-dhyan': 'adiyogi-kailash',
+  'cosmic-neon': 'neelakantha-cyan',
+};
+
+const MOTIF_TO_ARCHETYPE: Record<GeometryMotif, string> = {
+  'trishul-lotus': 'vajra-damru',
+  'sri-yantra': 'pranava-om',
+  'damaru-vortex': 'kalabhairava-fury',
+  'kailash-chakra': 'kailash-aurora',
+  'cosmic-orbit': 'omkara-resonance',
+};
+
 const INITIAL_DNA_RESULT = computeSongVisualDNA({
   topic: 'MAHAKAL KA TANDAV',
   filename: 'Mahakal Ka Tandav',
@@ -96,7 +125,7 @@ const INITIAL_SETTINGS: StudioSettings = {
   presetId: 'tandav-fire',
   sceneMode: 'auto',
   resolvedSceneId: INITIAL_DNA_RESULT.primarySceneId,
-  autoEvolveScenes: true,
+  autoEvolveScenes: false,
   aspectRatio: '16:9',
   exportQuality: 'full-hd',
   geometryMotif: DEFAULT_PRESET.defaultGeometry,
@@ -108,12 +137,15 @@ const INITIAL_SETTINGS: StudioSettings = {
   visualizerStyle: DEFAULT_PRESET.defaultVisualizer,
   trackTitle: 'MAHAKAL KA TANDAV',
   channelSubtitle: 'SHIVA FREQUENCY',
-  mantraCaption: 'ॐ नमः शिवाय · हर हर महादेव',
+  mantraCaption: 'OM NAMAH SHIVAYA · HAR HAR MAHADEV',
   showOverlay: true,
-  enableGodRays: true,
-  enableWarpTunnel: true,
-  enableChromaticDrop: true,
-  enableReactiveFrame: true,
+  enableGodRays: false,
+  enableWarpTunnel: false,
+  enableChromaticDrop: false,
+  enableReactiveFrame: false,
+  enableCameraShake: false,
+  enableMandalaOverlay: false,
+  enableExtraParticles: false,
 };
 
 export default function App() {
@@ -251,6 +283,102 @@ export default function App() {
   useEffect(() => {
     audioAnalysisRef.current = audioAnalysis;
   }, [audioAnalysis]);
+
+  useEffect(() => {
+    artworkStudioRef.current = artworkStudio;
+  }, [artworkStudio]);
+
+  useEffect(() => {
+    activeArtworkRef.current = activeArtwork;
+  }, [activeArtwork]);
+
+  useEffect(() => {
+    activeVaultArtworkRef.current = activeVaultArtwork;
+  }, [activeVaultArtwork]);
+
+  const drawCurrentCanvasFrame = useCallback(
+    (now: number = performance.now(), dt: number = 1 / 60) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+
+      const currentSettings = settingsRef.current;
+      const targetW = currentSettings.aspectRatio === '16:9' ? 1280 : 720;
+      const targetH = currentSettings.aspectRatio === '16:9' ? 720 : 1280;
+
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      if (isPreviewingOutroRef.current) {
+        const outroElapsed =
+          ((now - outroPreviewStartRef.current) / 1000) % OUTRO_DURATION_SEC;
+        renderShivaOutroFrame(ctx, targetW, targetH, outroElapsed, OUTRO_DURATION_SEC);
+        return;
+      }
+
+      const audioEngine = audioEngineRef.current;
+      const visualizer = visualizerRef.current;
+      visualizer.setArtworkStudio(artworkStudioRef.current, activeArtworkRef.current);
+      visualizer.setVaultArtwork(activeVaultArtworkRef.current);
+
+      const { freqData, timeData, metrics } = audioEngine.getAnalyserData();
+      const mode = audioEngine.getMode();
+      const trackTime = mode !== 'none' ? audioEngine.getCurrentTime() : now / 1000;
+      const trackDur = durationRef.current > 1 ? durationRef.current : 45;
+      const progress01 =
+        mode !== 'none'
+          ? Math.min(1, Math.max(0, trackTime / trackDur))
+          : ((now / 1000) % 45) / 45;
+
+      visualizer.renderFrame(
+        ctx,
+        targetW,
+        targetH,
+        now / 1000,
+        freqData,
+        timeData,
+        metrics,
+        currentSettings,
+        dt,
+        progress01
+      );
+
+      if (isPreviewingIntroRef.current) {
+        const introElapsed =
+          ((now - introPreviewStartRef.current) / 1000) % INTRO_DURATION_SEC;
+        renderShivaIntroOverlay(
+          ctx,
+          targetW,
+          targetH,
+          introElapsed,
+          mainTopicRef.current || songBaseNameRef.current || currentSettings.trackTitle,
+          INTRO_DURATION_SEC
+        );
+      } else if (
+        enableIntroRef.current &&
+        mode !== 'none' &&
+        trackTime <= INTRO_DURATION_SEC
+      ) {
+        renderShivaIntroOverlay(
+          ctx,
+          targetW,
+          targetH,
+          trackTime,
+          mainTopicRef.current || songBaseNameRef.current || currentSettings.trackTitle,
+          INTRO_DURATION_SEC
+        );
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    drawCurrentCanvasFrame();
+  }, [activeArtwork, activeVaultArtwork, artworkStudio, settings, drawCurrentCanvasFrame]);
 
   const applyActiveVaultArtwork = useCallback((next: LoadedVaultArtwork | null) => {
     const prev = activeVaultArtworkRef.current;
@@ -391,73 +519,7 @@ export default function App() {
       const dt = (now - lastFrameTime) / 1000;
       lastFrameTime = now;
 
-      const canvas = canvasRef.current;
-      if (canvas) {
-        const currentSettings = settingsRef.current;
-        const targetW = currentSettings.aspectRatio === '16:9' ? 1280 : 720;
-        const targetH = currentSettings.aspectRatio === '16:9' ? 720 : 1280;
-
-        if (canvas.width !== targetW || canvas.height !== targetH) {
-          canvas.width = targetW;
-          canvas.height = targetH;
-        }
-
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          if (isPreviewingOutroRef.current) {
-            const outroElapsed =
-              ((now - outroPreviewStartRef.current) / 1000) % OUTRO_DURATION_SEC;
-            renderShivaOutroFrame(ctx, targetW, targetH, outroElapsed, OUTRO_DURATION_SEC);
-          } else {
-            const { freqData, timeData, metrics } = audioEngine.getAnalyserData();
-            const mode = audioEngine.getMode();
-            const trackTime = mode !== 'none' ? audioEngine.getCurrentTime() : now / 1000;
-            const trackDur = durationRef.current > 1 ? durationRef.current : 45;
-            const progress01 =
-              mode !== 'none'
-                ? Math.min(1, Math.max(0, trackTime / trackDur))
-                : ((now / 1000) % 45) / 45;
-            visualizer.renderFrame(
-              ctx,
-              targetW,
-              targetH,
-              now / 1000,
-              freqData,
-              timeData,
-              metrics,
-              currentSettings,
-              dt,
-              progress01
-            );
-
-            if (isPreviewingIntroRef.current) {
-              const introElapsed =
-                ((now - introPreviewStartRef.current) / 1000) % INTRO_DURATION_SEC;
-              renderShivaIntroOverlay(
-                ctx,
-                targetW,
-                targetH,
-                introElapsed,
-                mainTopicRef.current || songBaseNameRef.current || currentSettings.trackTitle,
-                INTRO_DURATION_SEC
-              );
-            } else if (
-              enableIntroRef.current &&
-              mode !== 'none' &&
-              trackTime <= INTRO_DURATION_SEC
-            ) {
-              renderShivaIntroOverlay(
-                ctx,
-                targetW,
-                targetH,
-                trackTime,
-                mainTopicRef.current || songBaseNameRef.current || currentSettings.trackTitle,
-                INTRO_DURATION_SEC
-              );
-            }
-          }
-        }
-      }
+      drawCurrentCanvasFrame(now, dt);
 
       if (now - lastUiSync > 100) {
         lastUiSync = now;
@@ -500,7 +562,7 @@ export default function App() {
       }
       audioEngine.dispose();
     };
-  }, [applyActiveVaultArtwork, syncAutoVisuals]);
+  }, [applyActiveVaultArtwork, drawCurrentCanvasFrame, syncAutoVisuals]);
 
   const showBanner = useCallback((type: 'error' | 'success', message: string) => {
     setStatusBanner({ type, message });
@@ -546,6 +608,9 @@ export default function App() {
         enableWarpTunnel: s.enableWarpTunnel,
         enableChromaticDrop: s.enableChromaticDrop,
         enableReactiveFrame: s.enableReactiveFrame,
+        enableCameraShake: Boolean(s.enableCameraShake),
+        enableMandalaOverlay: Boolean(s.enableMandalaOverlay),
+        enableExtraParticles: Boolean(s.enableExtraParticles),
         customBgs: customBgAssetsRef.current.map((a) => a.id).join(','),
         manualEmblem: manualEmblemRef.current ? emblemUrlRef.current : 'auto',
         assetPackName: assetPackNameRef.current ?? null,
@@ -731,6 +796,9 @@ export default function App() {
 
         const stylePreset = MOOD_PRESETS[analysis.presetId];
 
+        const cleanAutoVisualizer =
+          analysis.visualizerStyle === 'both' ? 'circular' : analysis.visualizerStyle;
+
         const nextSettings: StudioSettings = {
           ...settingsRef.current,
           ...songTheme,
@@ -745,7 +813,7 @@ export default function App() {
           bassPulseIntensity: stylePreset.defaultBassPulse,
           particleDensity: stylePreset.defaultParticleDensity,
           glowStrength: stylePreset.defaultGlowStrength,
-          visualizerStyle: analysis.visualizerStyle,
+          visualizerStyle: cleanAutoVisualizer,
           trackTitle: cleanTitle,
         };
         settingsRef.current = nextSettings;
@@ -798,14 +866,7 @@ export default function App() {
 
         await syncAutoVisuals(baseName, nextSettings, 0);
         if (uploadSeqRef.current !== uploadSeq) return;
-
-        // Automatically start non-blocking background video rendering for upload
-        void startRenderJob({
-          autoDownload: false,
-          fileSnapshot: file,
-          settingsSnapshot: nextSettings,
-          sourceTag: file.name,
-        });
+        drawCurrentCanvasFrame();
       } catch (err) {
         if (uploadSeqRef.current !== uploadSeq) return;
         showBanner(
@@ -814,7 +875,7 @@ export default function App() {
         );
       }
     },
-    [applyActiveVaultArtwork, showBanner, startRenderJob, syncAutoVisuals]
+    [applyActiveVaultArtwork, drawCurrentCanvasFrame, showBanner, syncAutoVisuals]
   );
 
   const handlePlayDemoBeat = useCallback(async () => {
@@ -865,6 +926,9 @@ export default function App() {
         forceSalt: themeSaltRef.current,
       });
 
+      const cleanDemoVisualizer =
+        analysis.visualizerStyle === 'both' ? 'circular' : analysis.visualizerStyle;
+
       const nextSettings: StudioSettings = {
         ...settingsRef.current,
         ...demoTheme,
@@ -875,7 +939,7 @@ export default function App() {
             : settingsRef.current.sceneMode,
         customPalette: dnaResult.dna.palette,
         visualDna: dnaResult.dna,
-        visualizerStyle: analysis.visualizerStyle,
+        visualizerStyle: cleanDemoVisualizer,
       };
       settingsRef.current = nextSettings;
       setSettings(nextSettings);
@@ -922,13 +986,14 @@ export default function App() {
         }
       }
       void syncAutoVisuals('Mahakal Tandav Demo', nextSettings, themeSaltRef.current);
+      drawCurrentCanvasFrame();
     } catch (err) {
       showBanner(
         'error',
         err instanceof Error ? err.message : 'Could not start Web Audio synthesizer.'
       );
     }
-  }, [applyActiveVaultArtwork, showBanner, syncAutoVisuals]);
+  }, [applyActiveVaultArtwork, drawCurrentCanvasFrame, showBanner, syncAutoVisuals]);
 
   const handleAddCustomBackgrounds = useCallback(
     async (files: FileList | File[]) => {
@@ -968,28 +1033,35 @@ export default function App() {
       const nextAssets = [...customBgAssetsRef.current, ...loaded];
       customBgAssetsRef.current = nextAssets;
       setCustomBgAssets(nextAssets);
+      applyActiveVaultArtwork(null);
       visualizerRef.current?.setCustomBackgroundImages(nextAssets.map((a) => a.image));
+      drawCurrentCanvasFrame();
     },
-    [showBanner]
+    [applyActiveVaultArtwork, drawCurrentCanvasFrame, showBanner]
   );
 
-  const handleRemoveCustomBackground = useCallback((id: string) => {
-    const target = customBgAssetsRef.current.find((a) => a.id === id);
-    if (target) {
-      URL.revokeObjectURL(target.url);
-    }
-    const nextAssets = customBgAssetsRef.current.filter((a) => a.id !== id);
-    customBgAssetsRef.current = nextAssets;
-    setCustomBgAssets(nextAssets);
-    visualizerRef.current?.setCustomBackgroundImages(nextAssets.map((a) => a.image));
-  }, []);
+  const handleRemoveCustomBackground = useCallback(
+    (id: string) => {
+      const target = customBgAssetsRef.current.find((a) => a.id === id);
+      if (target) {
+        URL.revokeObjectURL(target.url);
+      }
+      const nextAssets = customBgAssetsRef.current.filter((a) => a.id !== id);
+      customBgAssetsRef.current = nextAssets;
+      setCustomBgAssets(nextAssets);
+      visualizerRef.current?.setCustomBackgroundImages(nextAssets.map((a) => a.image));
+      drawCurrentCanvasFrame();
+    },
+    [drawCurrentCanvasFrame]
+  );
 
   const handleClearCustomBackgrounds = useCallback(() => {
     customBgAssetsRef.current.forEach((a) => URL.revokeObjectURL(a.url));
     customBgAssetsRef.current = [];
     setCustomBgAssets([]);
     visualizerRef.current?.setCustomBackgroundImages([]);
-  }, []);
+    drawCurrentCanvasFrame();
+  }, [drawCurrentCanvasFrame]);
 
   const handleEmblemUpload = useCallback(
     (file: File) => {
@@ -1010,6 +1082,7 @@ export default function App() {
         emblemImageRef.current = img;
         visualizer.setEmblemImage(img, true);
         setEmblemFileName(file.name);
+        drawCurrentCanvasFrame();
       };
       img.onerror = () => {
         URL.revokeObjectURL(url);
@@ -1018,7 +1091,7 @@ export default function App() {
       };
       img.src = url;
     },
-    [showBanner]
+    [drawCurrentCanvasFrame, showBanner]
   );
 
   const handleClearEmblem = useCallback(() => {
@@ -1031,10 +1104,15 @@ export default function App() {
     }
     setEmblemFileName(null);
     void syncAutoVisuals(songBaseNameRef.current, settingsRef.current, themeSaltRef.current);
-  }, [syncAutoVisuals]);
+    drawCurrentCanvasFrame();
+  }, [drawCurrentCanvasFrame, syncAutoVisuals]);
 
   const handleSelectPreset = useCallback(
     (presetId: MoodPresetId) => {
+      applyActiveVaultArtwork(null);
+      setIsPreviewingOutro(false);
+      isPreviewingOutroRef.current = false;
+
       const preset = MOOD_PRESETS[presetId];
       const existingDna = settingsRef.current.visualDna;
       const updatedDna: VisualDNA | null = existingDna
@@ -1065,12 +1143,30 @@ export default function App() {
       };
       settingsRef.current = nextSettings;
       setSettings(nextSettings);
+
+      const studio = artworkStudioRef.current || SHIVA_1200_ENGINE;
+      const targetArchetype = PRESET_TO_ARCHETYPE[presetId];
+      const matchedArt =
+        studio === SHIVA_1200_ENGINE
+          ? getSignatureArtworkForArchetype(targetArchetype)
+          : studio.catalog.find((item) => item.archetype.id === targetArchetype) ||
+            getSignatureArtworkForArchetype(targetArchetype);
+      if (matchedArt) {
+        activeArtworkRef.current = matchedArt;
+        setActiveArtwork(matchedArt);
+        visualizerRef.current?.setArtworkStudio(studio, matchedArt);
+      }
+
       void syncAutoVisuals(songBaseNameRef.current, nextSettings, themeSaltRef.current);
+      drawCurrentCanvasFrame();
     },
-    [syncAutoVisuals]
+    [applyActiveVaultArtwork, drawCurrentCanvasFrame, syncAutoVisuals]
   );
 
   const handleShuffleSongTheme = useCallback(() => {
+    applyActiveVaultArtwork(null);
+    setIsPreviewingOutro(false);
+    isPreviewingOutroRef.current = false;
     themeSaltRef.current += 1;
     const activeTitle = songBaseNameRef.current || settingsRef.current.trackTitle || 'Shiva Frequency';
     const nextTheme = generateThemeForSong(
@@ -1117,7 +1213,8 @@ export default function App() {
       visualizerRef.current?.setArtworkStudio(artworkStudioRef.current, picked);
     }
     void syncAutoVisuals(activeTitle, nextSettings, themeSaltRef.current);
-  }, [syncAutoVisuals]);
+    drawCurrentCanvasFrame();
+  }, [applyActiveVaultArtwork, drawCurrentCanvasFrame, syncAutoVisuals]);
 
   const handleUpdateSettings = useCallback(
     (patch: Partial<StudioSettings>) => {
@@ -1142,11 +1239,29 @@ export default function App() {
       };
       settingsRef.current = nextSettings;
       setSettings(nextSettings);
+
+      if (patch.geometryMotif !== undefined) {
+        applyActiveVaultArtwork(null);
+        const studio = artworkStudioRef.current || SHIVA_1200_ENGINE;
+        const motifArch = MOTIF_TO_ARCHETYPE[patch.geometryMotif];
+        const matchedArt =
+          studio === SHIVA_1200_ENGINE
+            ? getSignatureArtworkForArchetype(motifArch)
+            : studio.catalog.find((item) => item.archetype.id === motifArch) ||
+              getSignatureArtworkForArchetype(motifArch);
+        if (matchedArt) {
+          activeArtworkRef.current = matchedArt;
+          setActiveArtwork(matchedArt);
+          visualizerRef.current?.setArtworkStudio(studio, matchedArt);
+        }
+      }
+
       if (patch.aspectRatio !== undefined || patch.geometryMotif !== undefined) {
         void syncAutoVisuals(songBaseNameRef.current, nextSettings, themeSaltRef.current);
       }
+      drawCurrentCanvasFrame();
     },
-    [syncAutoVisuals]
+    [applyActiveVaultArtwork, drawCurrentCanvasFrame, syncAutoVisuals]
   );
 
   const handleTogglePlay = useCallback(async () => {
@@ -1232,6 +1347,9 @@ export default function App() {
         recordHistory: false,
         forceSalt: themeSaltRef.current,
       });
+      const cleanStyleViz =
+        mapped.visualizerStyle === 'both' ? 'circular' : mapped.visualizerStyle;
+
       const nextSettings: StudioSettings = {
         ...settingsRef.current,
         presetId: preset.id,
@@ -1245,7 +1363,7 @@ export default function App() {
         bassPulseIntensity: preset.defaultBassPulse,
         particleDensity: preset.defaultParticleDensity,
         glowStrength: preset.defaultGlowStrength,
-        visualizerStyle: mapped.visualizerStyle,
+        visualizerStyle: cleanStyleViz,
       };
       settingsRef.current = nextSettings;
       setSettings(nextSettings);
@@ -1256,6 +1374,7 @@ export default function App() {
         visualizerRef.current?.setAssetPack(assetPackRef.current, dnaResult.assetPackSelection);
       }
       if (artworkStudioRef.current && artworkAutoMatchRef.current) {
+        applyActiveVaultArtwork(null);
         const picked = pickAndRecordUniqueArtwork(
           artworkStudioRef.current,
           mainTopicRef.current || songBaseNameRef.current,
@@ -1266,8 +1385,9 @@ export default function App() {
         visualizerRef.current?.setArtworkStudio(artworkStudioRef.current, picked);
       }
       void syncAutoVisuals(songBaseNameRef.current, nextSettings, themeSaltRef.current);
+      drawCurrentCanvasFrame();
     },
-    [syncAutoVisuals]
+    [applyActiveVaultArtwork, drawCurrentCanvasFrame, syncAutoVisuals]
   );
 
   const handleMainTopicChange = useCallback((topic: string) => {
@@ -1476,30 +1596,49 @@ export default function App() {
     showBanner('success', 'Unloaded Shiva 1,200 Artworks Studio');
   }, [showBanner]);
 
-  const handleSelectArtworkItem = useCallback((artwork: ShivaArtworkItem) => {
-    artworkAutoMatchRef.current = false;
-    setArtworkAutoMatch(false);
-    activeArtworkRef.current = artwork;
-    setActiveArtwork(artwork);
-    visualizerRef.current?.setArtworkStudio(artworkStudioRef.current, artwork);
-  }, []);
+  const handleSelectArtworkItem = useCallback(
+    (artwork: ShivaArtworkItem) => {
+      applyActiveVaultArtwork(null);
+      setIsPreviewingOutro(false);
+      isPreviewingOutroRef.current = false;
+      artworkAutoMatchRef.current = false;
+      setArtworkAutoMatch(false);
+      activeArtworkRef.current = artwork;
+      setActiveArtwork(artwork);
+      visualizerRef.current?.setArtworkStudio(artworkStudioRef.current, artwork);
+      drawCurrentCanvasFrame();
+    },
+    [applyActiveVaultArtwork, drawCurrentCanvasFrame]
+  );
 
-  const handleToggleArtworkAutoMatch = useCallback((enabled: boolean) => {
-    artworkAutoMatchRef.current = enabled;
-    setArtworkAutoMatch(enabled);
-    if (enabled && artworkStudioRef.current) {
-      const picked = pickAndRecordUniqueArtwork(
-        artworkStudioRef.current,
-        mainTopicRef.current || songBaseNameRef.current,
-        detectedStyleRef.current
-      );
-      activeArtworkRef.current = picked;
-      setActiveArtwork(picked);
-      visualizerRef.current?.setArtworkStudio(artworkStudioRef.current, picked);
-    }
-  }, []);
+  const handleToggleArtworkAutoMatch = useCallback(
+    (enabled: boolean) => {
+      artworkAutoMatchRef.current = enabled;
+      setArtworkAutoMatch(enabled);
+      if (enabled && artworkStudioRef.current) {
+        applyActiveVaultArtwork(null);
+        setIsPreviewingOutro(false);
+        isPreviewingOutroRef.current = false;
+        const picked = pickAndRecordUniqueArtwork(
+          artworkStudioRef.current,
+          mainTopicRef.current || songBaseNameRef.current,
+          detectedStyleRef.current
+        );
+        activeArtworkRef.current = picked;
+        setActiveArtwork(picked);
+        visualizerRef.current?.setArtworkStudio(artworkStudioRef.current, picked);
+        drawCurrentCanvasFrame();
+      }
+    },
+    [applyActiveVaultArtwork, drawCurrentCanvasFrame]
+  );
 
   const handlePickUniqueArtwork = useCallback(() => {
+    applyActiveVaultArtwork(null);
+    setIsPreviewingOutro(false);
+    isPreviewingOutroRef.current = false;
+    artworkAutoMatchRef.current = false;
+    setArtworkAutoMatch(false);
     const studio = artworkStudioRef.current || SHIVA_1200_ENGINE;
     const picked = pickAndRecordUniqueArtwork(
       studio,
@@ -1509,9 +1648,15 @@ export default function App() {
     activeArtworkRef.current = picked;
     setActiveArtwork(picked);
     visualizerRef.current?.setArtworkStudio(studio, picked);
-  }, []);
+    drawCurrentCanvasFrame();
+  }, [applyActiveVaultArtwork, drawCurrentCanvasFrame]);
 
   const handlePrev1200Artwork = useCallback(() => {
+    applyActiveVaultArtwork(null);
+    setIsPreviewingOutro(false);
+    isPreviewingOutroRef.current = false;
+    artworkAutoMatchRef.current = false;
+    setArtworkAutoMatch(false);
     const studio = artworkStudioRef.current || SHIVA_1200_ENGINE;
     const curIndex = activeArtworkRef.current ? activeArtworkRef.current.index - 1 : 0;
     const nextIdx = (curIndex - 1 + studio.catalog.length) % studio.catalog.length;
@@ -1519,9 +1664,15 @@ export default function App() {
     activeArtworkRef.current = picked;
     setActiveArtwork(picked);
     visualizerRef.current?.setArtworkStudio(studio, picked);
-  }, []);
+    drawCurrentCanvasFrame();
+  }, [applyActiveVaultArtwork, drawCurrentCanvasFrame]);
 
   const handleNext1200Artwork = useCallback(() => {
+    applyActiveVaultArtwork(null);
+    setIsPreviewingOutro(false);
+    isPreviewingOutroRef.current = false;
+    artworkAutoMatchRef.current = false;
+    setArtworkAutoMatch(false);
     const studio = artworkStudioRef.current || SHIVA_1200_ENGINE;
     const curIndex = activeArtworkRef.current ? activeArtworkRef.current.index - 1 : 0;
     const nextIdx = (curIndex + 1) % studio.catalog.length;
@@ -1529,17 +1680,31 @@ export default function App() {
     activeArtworkRef.current = picked;
     setActiveArtwork(picked);
     visualizerRef.current?.setArtworkStudio(studio, picked);
-  }, []);
+    drawCurrentCanvasFrame();
+  }, [applyActiveVaultArtwork, drawCurrentCanvasFrame]);
 
-  const handleSelectArchetype1200 = useCallback((archetypeId: string) => {
-    const studio = artworkStudioRef.current || SHIVA_1200_ENGINE;
-    const found = studio.catalog.find((item) => item.archetype.id === archetypeId);
-    if (found) {
-      activeArtworkRef.current = found;
-      setActiveArtwork(found);
-      visualizerRef.current?.setArtworkStudio(studio, found);
-    }
-  }, []);
+  const handleSelectArchetype1200 = useCallback(
+    (archetypeId: string) => {
+      applyActiveVaultArtwork(null);
+      setIsPreviewingOutro(false);
+      isPreviewingOutroRef.current = false;
+      artworkAutoMatchRef.current = false;
+      setArtworkAutoMatch(false);
+      const studio = artworkStudioRef.current || SHIVA_1200_ENGINE;
+      const found =
+        studio === SHIVA_1200_ENGINE
+          ? getSignatureArtworkForArchetype(archetypeId)
+          : studio.catalog.find((item) => item.archetype.id === archetypeId) ||
+            getSignatureArtworkForArchetype(archetypeId);
+      if (found) {
+        activeArtworkRef.current = found;
+        setActiveArtwork(found);
+        visualizerRef.current?.setArtworkStudio(studio, found);
+        drawCurrentCanvasFrame();
+      }
+    },
+    [applyActiveVaultArtwork, drawCurrentCanvasFrame]
+  );
 
   const handleToggleEnableIntro = useCallback(() => {
     setEnableIntro((prev) => {
@@ -1568,7 +1733,8 @@ export default function App() {
       }
       return next;
     });
-  }, []);
+    drawCurrentCanvasFrame();
+  }, [drawCurrentCanvasFrame]);
 
   const handleTogglePreviewOutro = useCallback(() => {
     setIsPreviewingOutro((prev) => {
@@ -1581,7 +1747,8 @@ export default function App() {
       }
       return next;
     });
-  }, []);
+    drawCurrentCanvasFrame();
+  }, [drawCurrentCanvasFrame]);
 
   const handleShuffleThumbnailDesign = useCallback(() => {
     handleShuffleSongTheme();
@@ -1608,6 +1775,7 @@ export default function App() {
         const picked = await pickLeastUsedVaultArtwork({ markUsed: false });
         if (picked) {
           applyActiveVaultArtwork(picked);
+          drawCurrentCanvasFrame();
         }
 
         showBanner(
@@ -1623,7 +1791,7 @@ export default function App() {
         setVaultUploadProgress(null);
       }
     },
-    [applyActiveVaultArtwork, showBanner]
+    [applyActiveVaultArtwork, drawCurrentCanvasFrame, showBanner]
   );
 
   const handleShuffleVaultArtwork = useCallback(async () => {
@@ -1634,6 +1802,7 @@ export default function App() {
       });
       if (picked) {
         applyActiveVaultArtwork(picked);
+        drawCurrentCanvasFrame();
       }
     } catch (err) {
       showBanner(
@@ -1641,7 +1810,7 @@ export default function App() {
         err instanceof Error ? err.message : 'Unable to load another artwork from Vault.'
       );
     }
-  }, [applyActiveVaultArtwork, showBanner]);
+  }, [applyActiveVaultArtwork, drawCurrentCanvasFrame, showBanner]);
 
   const handleClearArtVault = useCallback(async () => {
     try {
@@ -1650,6 +1819,7 @@ export default function App() {
       const emptyStats = { totalCount: 0, unusedCount: 0 };
       vaultStatsRef.current = emptyStats;
       setVaultStats(emptyStats);
+      drawCurrentCanvasFrame();
       showBanner('success', 'Cleared Shiva Art Vault');
     } catch (err) {
       showBanner(
@@ -1657,7 +1827,7 @@ export default function App() {
         err instanceof Error ? err.message : 'Failed to clear Shiva Art Vault.'
       );
     }
-  }, [applyActiveVaultArtwork, showBanner]);
+  }, [applyActiveVaultArtwork, drawCurrentCanvasFrame, showBanner]);
 
   const handleToggleVaultAutoPick = useCallback((enabled: boolean) => {
     vaultAutoPickRef.current = enabled;
@@ -1669,23 +1839,46 @@ export default function App() {
     }
   }, []);
 
-  const handleSelectSceneMode = useCallback((mode: DivineSceneMode) => {
-    const resolvedSceneId =
-      mode === 'auto'
-        ? matchDivineScene({
-            topic: mainTopicRef.current,
-            filename: audioFileNameRef.current,
-            style: detectedStyleRef.current,
-          })
-        : mode;
-    const nextSettings: StudioSettings = {
-      ...settingsRef.current,
-      sceneMode: mode,
-      resolvedSceneId,
-    };
-    settingsRef.current = nextSettings;
-    setSettings(nextSettings);
-  }, []);
+  const handleSelectSceneMode = useCallback(
+    (mode: DivineSceneMode) => {
+      applyActiveVaultArtwork(null);
+      setIsPreviewingOutro(false);
+      isPreviewingOutroRef.current = false;
+
+      const resolvedSceneId =
+        mode === 'auto'
+          ? matchDivineScene({
+              topic: mainTopicRef.current,
+              filename: audioFileNameRef.current,
+              style: detectedStyleRef.current,
+            })
+          : mode;
+      const nextSettings: StudioSettings = {
+        ...settingsRef.current,
+        sceneMode: mode,
+        resolvedSceneId,
+      };
+      settingsRef.current = nextSettings;
+      setSettings(nextSettings);
+
+      const studio = artworkStudioRef.current || SHIVA_1200_ENGINE;
+      const sceneArch = SCENE_TO_ARCHETYPE[resolvedSceneId];
+      if (sceneArch) {
+        const matchedArt =
+          studio === SHIVA_1200_ENGINE
+            ? getSignatureArtworkForArchetype(sceneArch)
+            : studio.catalog.find((item) => item.archetype.id === sceneArch) ||
+              getSignatureArtworkForArchetype(sceneArch);
+        if (matchedArt) {
+          activeArtworkRef.current = matchedArt;
+          setActiveArtwork(matchedArt);
+          visualizerRef.current?.setArtworkStudio(studio, matchedArt);
+        }
+      }
+      drawCurrentCanvasFrame();
+    },
+    [applyActiveVaultArtwork, drawCurrentCanvasFrame]
+  );
 
   const handleToggleAutoEvolveScenes = useCallback((enabled: boolean) => {
     const nextSettings: StudioSettings = {
@@ -1709,6 +1902,8 @@ export default function App() {
         recordHistory: false,
         forceSalt: themeSaltRef.current,
       });
+      const cleanAiViz =
+        setup.visualizerStyle === 'both' ? 'circular' : setup.visualizerStyle;
       const nextSettings: StudioSettings = {
         ...settingsRef.current,
         presetId: preset.id,
@@ -1722,7 +1917,7 @@ export default function App() {
         bassPulseIntensity: preset.defaultBassPulse,
         particleDensity: preset.defaultParticleDensity,
         glowStrength: preset.defaultGlowStrength,
-        visualizerStyle: setup.visualizerStyle,
+        visualizerStyle: cleanAiViz,
         trackTitle: setup.trackTitle,
       };
       songBaseNameRef.current = setup.trackTitle;
@@ -1735,6 +1930,7 @@ export default function App() {
         visualizerRef.current?.setAssetPack(assetPackRef.current, dnaResult.assetPackSelection);
       }
       if (artworkStudioRef.current && artworkAutoMatchRef.current) {
+        applyActiveVaultArtwork(null);
         const picked = pickAndRecordUniqueArtwork(
           artworkStudioRef.current,
           mainTopicRef.current || setup.trackTitle,
@@ -1745,8 +1941,9 @@ export default function App() {
         visualizerRef.current?.setArtworkStudio(artworkStudioRef.current, picked);
       }
       void syncAutoVisuals(setup.trackTitle, nextSettings, themeSaltRef.current);
+      drawCurrentCanvasFrame();
     },
-    [syncAutoVisuals]
+    [applyActiveVaultArtwork, drawCurrentCanvasFrame, syncAutoVisuals]
   );
 
   const handleOpenAiModal = useCallback(() => {
@@ -1805,7 +2002,11 @@ export default function App() {
 
   const hasAudio = Boolean(audioFileName) || isDemoMode;
   const activePreset = MOOD_PRESETS[settings.presetId] || MOOD_PRESETS['tandav-fire'];
-  const activeThemeLabel = settings.customPalette?.themeLabel ?? activeArtwork?.title ?? activePreset?.name ?? 'Mahakal Raudra Agni';
+  const activeThemeLabel =
+    settings.customPalette?.themeLabel ??
+    activeArtwork?.title ??
+    activePreset?.name ??
+    'Mahakal Raudra Agni';
   const isFastHd = settings.exportQuality !== 'full-hd';
   const resolutionLabel =
     settings.aspectRatio === '16:9'
@@ -1816,10 +2017,21 @@ export default function App() {
         ? '720×1280'
         : '1080×1920';
 
+  const desktopGridClass =
+    sidebarOpen && rightPanelOpen
+      ? 'lg:grid-cols-[296px_minmax(0,1fr)_320px] xl:grid-cols-[316px_minmax(0,1fr)_355px]'
+      : sidebarOpen
+        ? 'lg:grid-cols-[296px_minmax(0,1fr)] xl:grid-cols-[316px_minmax(0,1fr)]'
+        : rightPanelOpen
+          ? 'lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_355px]'
+          : 'lg:grid-cols-[minmax(0,1fr)]';
+
+  const centerColClass = sidebarOpen ? 'lg:col-start-2' : 'lg:col-start-1';
+
   return (
-    <div className="min-h-screen lg:h-screen w-full lg:overflow-hidden bg-[#07090F] text-slate-100 flex flex-col">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#07090F] text-slate-100 flex flex-col lg:h-screen lg:overflow-hidden">
       {/* Top Studio Bar */}
-      <header className="sticky top-0 z-30 lg:static h-14 shrink-0 border-b border-white/10 bg-[#0A0E18]/90 backdrop-blur-md px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4">
+      <header className="h-14 shrink-0 w-full max-w-full border-b border-white/10 bg-[#0A0E18]/95 backdrop-blur-md px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 lg:flex-initial">
           <button
             type="button"
@@ -1879,120 +2091,311 @@ export default function App() {
         </div>
       </header>
 
-      {/* Slim Non-Blocking Sticky Render Status Bar */}
-      {(isExporting || (renderedVideo && hasAudio) || (renderCancelled && hasAudio)) && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={`sticky top-14 z-20 lg:static shrink-0 border-b px-3 sm:px-6 py-1.5 backdrop-blur-md flex flex-wrap items-center justify-between gap-2 sm:gap-3 text-xs ${
-            isExporting
-              ? 'bg-[#091221]/95 border-[#00F0FF]/25'
-              : renderedVideo
-                ? 'bg-emerald-950/35 border-emerald-500/25'
-                : 'bg-amber-950/35 border-amber-500/30'
-          }`}
+      {/* Main Studio Workspace (Sticky Top Canvas + Scrollable Below Controls on Mobile, 3-Column Grid on Desktop) */}
+      <div
+        className={`flex-1 w-full max-w-full flex flex-col lg:grid lg:grid-rows-[minmax(0,1fr)_auto] lg:min-h-0 lg:overflow-hidden ${desktopGridClass}`}
+        onDragOver={handleStageDragOver}
+        onDragLeave={handleStageDragLeave}
+        onDrop={handleStageDrop}
+      >
+        {/* 1. Sticky Top Animation Screen */}
+        <section
+          className={`order-1 lg:order-none ${centerColClass} lg:row-start-1 sticky top-0 z-30 lg:static w-full max-w-full bg-[#07080f]/95 backdrop-blur-md border-b border-white/10 lg:border-b-0 h-[33vh] min-h-[188px] max-h-[280px] sm:h-[40vh] sm:max-h-[340px] lg:h-full lg:max-h-none p-2 sm:p-4 lg:p-6 flex items-center justify-center relative overflow-hidden`}
         >
-          {isExporting ? (
-            <>
-              <div className="flex items-center gap-2 min-w-0 shrink-0">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00F0FF] shrink-0" />
-                <span className="font-mono font-semibold text-[#00F0FF] tabular-nums whitespace-nowrap">
-                  Auto-Rendering Video: {exportProgress}%...
-                </span>
+          {/* Status Toast Banner */}
+          {statusBanner && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-md w-[90%]">
+              <div
+                className={`px-3.5 py-2 rounded-lg border backdrop-blur-md shadow-xl flex items-center gap-2 text-xs font-medium ${
+                  statusBanner.type === 'error'
+                    ? 'bg-red-950/90 border-red-500/40 text-red-100'
+                    : 'bg-emerald-950/90 border-emerald-500/40 text-emerald-100'
+                }`}
+              >
+                {statusBanner.type === 'error' ? (
+                  <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                )}
+                <span className="flex-1 truncate">{statusBanner.message}</span>
               </div>
-              <div className="flex-1 min-w-[80px] max-w-md h-1.5 rounded-full bg-white/10 overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-[#FF6B00] to-[#00F0FF] transition-all duration-150"
-                  style={{ width: `${Math.max(2, exportProgress)}%` }}
-                />
-              </div>
-              <div className="flex items-center gap-3 shrink-0">
-                <span className="hidden md:inline text-[11px] text-slate-400">
-                  Play, scrub &amp; edit SEO freely
-                </span>
-                <button
-                  type="button"
-                  onClick={handleCancelExport}
-                  aria-label="Cancel background video render"
-                  className="px-2 py-0.5 rounded border border-white/15 bg-white/[0.05] hover:bg-red-500/20 hover:border-red-500/40 text-[11px] text-slate-300 hover:text-red-200 flex items-center gap-1 transition-colors cursor-pointer"
-                >
-                  <X className="w-3 h-3" />
-                  <span>Cancel Render</span>
-                </button>
-              </div>
-            </>
-          ) : renderedVideo ? (
-            <>
-              <div className="flex items-center gap-2 min-w-0">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span className="font-semibold text-emerald-300 whitespace-nowrap">
-                  Video Ready for YouTube ✓
-                </span>
-                <span className="hidden sm:inline text-slate-400 truncate max-w-[260px]">
-                  · {renderedVideo.filename}
-                </span>
-              </div>
+            </div>
+          )}
+
+          <div className="relative w-full h-full flex items-center justify-center">
+            <canvas
+              ref={canvasRef}
+              width={settings.aspectRatio === '16:9' ? 1280 : 720}
+              height={settings.aspectRatio === '16:9' ? 720 : 1280}
+              className={`max-w-full max-h-full w-auto h-auto rounded-xl border shadow-[0_0_50px_rgba(0,0,0,0.85)] bg-[#07090F] block transition-colors ${
+                isDraggingFile ? 'border-[#00F0FF]' : 'border-white/10'
+              }`}
+            />
+          </div>
+        </section>
+
+        {/* 2. Below-Canvas Controls (Upload / Drop MP4 + Start Render Video + Artwork Switcher + TransportBar) */}
+        <section
+          className={`order-2 lg:order-none ${centerColClass} lg:row-start-2 w-full max-w-full bg-[#060911] flex flex-col`}
+        >
+          {/* Upload / Drop MP4 & Manual Render Strip Below Animation Screen */}
+          <div
+            className={`w-full max-w-full px-3 sm:px-4 py-2.5 border-b transition-colors flex flex-wrap items-center justify-between gap-2 text-xs ${
+              isDraggingFile
+                ? 'bg-[#00F0FF]/10 border-[#00F0FF]/50'
+                : 'bg-[#090D18] border-white/10'
+            }`}
+          >
+            <input
+              ref={audioInputQuickRef}
+              type="file"
+              accept=".mp3,.wav,.ogg,.m4a,.aac,.flac,.mp4,.mov,.webm,.mkv,audio/*,video/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) void handleAudioUpload(file);
+              }}
+            />
+
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               <button
                 type="button"
-                onClick={handleDownloadExistingVideo}
-                className="px-2.5 py-1 rounded-md bg-white/[0.07] hover:bg-white/[0.14] border border-white/10 text-[11px] font-medium text-white flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={() => {
+                  if (audioInputQuickRef.current) {
+                    audioInputQuickRef.current.value = '';
+                  }
+                  audioInputQuickRef.current?.click();
+                }}
+                className="px-3 py-1.5 rounded-lg bg-[#00F0FF] hover:bg-[#52F6FF] text-[11px] sm:text-xs font-semibold text-[#04070E] flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
               >
-                <Download className="w-3 h-3 text-[#00F0FF]" />
-                <span>Download MP4</span>
+                <Upload className="w-3.5 h-3.5 shrink-0" />
+                <span>Upload / Drop MP4 or Audio</span>
               </button>
-            </>
-          ) : (
-            <>
-              <div className="flex items-center gap-2 min-w-0">
-                <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                <span className="font-semibold text-amber-200 whitespace-nowrap">
-                  Render Cancelled
-                </span>
-                <span className="hidden md:inline text-slate-400">
-                  · Preview remains playable
-                </span>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <input
-                  ref={stickyAudioInputRef}
-                  type="file"
-                  accept=".mp3,.wav,.ogg,.m4a,.aac,.flac,.mp4,.mov,.webm,.mkv,audio/*,video/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    e.target.value = '';
-                    if (file) void handleAudioUpload(file);
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={handleRenderForYouTube}
-                  className="px-2.5 py-1 rounded-md bg-[#FF6B00]/20 hover:bg-[#FF6B00]/35 border border-[#FF6B00]/45 text-[11px] font-medium text-orange-100 flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  <RotateCcw className="w-3 h-3 text-[#FF8C38]" />
-                  <span>Re-Render Current File</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (stickyAudioInputRef.current) {
-                      stickyAudioInputRef.current.value = '';
-                    }
-                    stickyAudioInputRef.current?.click();
-                  }}
-                  className="px-2.5 py-1 rounded-md bg-white/[0.07] hover:bg-white/[0.14] border border-white/15 text-[11px] font-medium text-white flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  <Upload className="w-3 h-3 text-[#00F0FF]" />
-                  <span>Upload New MP4 / Audio</span>
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      )}
 
-      {/* Main Studio Workspace */}
-      <div className="flex-1 lg:min-h-0 flex flex-col lg:flex-row lg:overflow-hidden">
+              <button
+                type="button"
+                onClick={() => void handlePlayDemoBeat()}
+                className="px-3 py-1.5 rounded-lg bg-[#FF6B00] hover:bg-[#FF8124] text-[11px] sm:text-xs font-semibold text-white flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Flame className="w-3.5 h-3.5 shrink-0" />
+                <span>Play Demo Tandav Beat</span>
+              </button>
+
+              {hasAudio && (
+                <span className="text-[11px] text-slate-300 truncate max-w-[200px] sm:max-w-[260px]">
+                  {audioFileName || 'Demo Tandav Beat'}
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {isExporting ? (
+                <>
+                  <div className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#091221] border border-[#00F0FF]/35">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00F0FF] shrink-0" />
+                    <span className="font-mono text-[11px] font-semibold text-[#00F0FF] tabular-nums whitespace-nowrap">
+                      Rendering Video: {exportProgress}%
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCancelExport}
+                    aria-label="Cancel background video render"
+                    className="px-2.5 py-1.5 rounded-lg border border-white/15 bg-white/[0.05] hover:bg-red-500/20 hover:border-red-500/40 text-[11px] text-slate-200 hover:text-red-200 flex items-center gap-1 transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                    <span>Cancel Render</span>
+                  </button>
+                </>
+              ) : renderedVideo && hasAudio ? (
+                <>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-300 whitespace-nowrap">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span>Video Ready</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleDownloadExistingVideo}
+                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/35 border border-emerald-400/45 text-[11px] font-semibold text-emerald-100 flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <Download className="w-3 h-3 text-emerald-300" />
+                    <span>Download MP4</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRenderForYouTube}
+                    className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-[11px] font-medium text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3 text-[#FF8C38]" />
+                    <span>Re-Render Video</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <input
+                    ref={stickyAudioInputRef}
+                    type="file"
+                    accept=".mp3,.wav,.ogg,.m4a,.aac,.flac,.mp4,.mov,.webm,.mkv,audio/*,video/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (file) void handleAudioUpload(file);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={!hasAudio}
+                    onClick={handleRenderForYouTube}
+                    className="px-3 py-1.5 rounded-lg bg-[#FF6B00]/20 hover:bg-[#FF6B00]/35 disabled:opacity-40 disabled:cursor-not-allowed border border-[#FF6B00]/50 text-[11px] sm:text-xs font-semibold text-orange-100 flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <Video className="w-3.5 h-3.5 text-[#FF8C38] shrink-0" />
+                    <span>Start Render Video</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Quick 1,200 Shiva Artworks Switcher + Intro/Outro Controls Bar */}
+          <div className="w-full max-w-full px-3 sm:px-4 py-2 bg-[#080C16] border-b border-white/10 flex flex-col gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0 w-full">
+              <Flame className="w-3.5 h-3.5 text-[#FF8C38] shrink-0" />
+              <span className="text-[#FF8C38] font-medium shrink-0">Active Shiva Art:</span>
+              <span className="text-white font-medium truncate min-w-0 flex-1">
+                {activeVaultArtwork
+                  ? `${activeVaultArtwork.meta.name} (${activeVaultArtwork.meta.hasDarkBg ? 'Black-BG Screen' : 'Full Frame'})`
+                  : activeArtwork
+                    ? `${activeArtwork.code} · ${activeArtwork.title} (${activeArtwork.subtitle})`
+                    : 'Meditating Golden Silhouette Shiva'}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap w-full items-center gap-1.5 sm:gap-2">
+              <select
+                value={activeArtwork?.archetype.id || ''}
+                onChange={(e) => handleSelectArchetype1200(e.target.value)}
+                className="max-w-full min-w-0 flex-1 sm:flex-initial px-2 py-1 rounded-md bg-[#0A0E18] border border-white/15 text-[11px] text-white focus:outline-none focus:border-[#00F0FF] cursor-pointer"
+                aria-label="Select Shiva Archetype"
+              >
+                {SHIVA_1200_ENGINE.archetypes.map((arch) => (
+                  <option key={arch.id} value={arch.id}>
+                    {arch.name}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={handlePrev1200Artwork}
+                className="px-2 py-1 rounded border border-white/15 bg-white/[0.05] hover:bg-white/[0.1] text-[11px] text-slate-200 transition-colors whitespace-nowrap cursor-pointer"
+                title="Previous Artwork"
+              >
+                Prev
+              </button>
+
+              <button
+                type="button"
+                onClick={handleNext1200Artwork}
+                className="px-2 py-1 rounded border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-medium text-white transition-colors whitespace-nowrap cursor-pointer"
+                title="Next Artwork"
+              >
+                Next
+              </button>
+
+              <button
+                type="button"
+                onClick={handlePickUniqueArtwork}
+                className="px-2 py-1 rounded bg-[#FF6B00]/20 hover:bg-[#FF6B00]/35 border border-[#FF6B00]/45 text-[11px] font-semibold text-orange-100 flex items-center gap-1 transition-colors whitespace-nowrap cursor-pointer"
+                title="Shuffle 1,200 Artworks"
+              >
+                <Flame className="w-3 h-3 text-[#FF8C38] shrink-0" />
+                <span>Shuffle (1,200)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleEnableIntro}
+                className={`px-2 py-1 rounded text-[11px] font-medium flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
+                  enableIntro
+                    ? 'bg-cyan-500/20 border border-cyan-400/50 text-cyan-200'
+                    : 'bg-white/[0.04] border border-white/15 text-slate-400 hover:text-slate-200'
+                }`}
+                title="Enable or disable 2.5s Brand Intro Overlay"
+              >
+                <span>{enableIntro ? '✓' : '○'}</span>
+                <span>Intro (2.5s)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleEnableOutro}
+                className={`px-2 py-1 rounded text-[11px] font-medium flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
+                  enableOutro
+                    ? 'bg-amber-500/20 border border-amber-400/50 text-amber-200'
+                    : 'bg-white/[0.04] border border-white/15 text-slate-400 hover:text-slate-200'
+                }`}
+                title="Enable or disable 5s Animated Outro End-Screen"
+              >
+                <span>{enableOutro ? '✓' : '○'}</span>
+                <span>Outro (5s)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleTogglePreviewIntro}
+                className={`px-2 py-1 rounded text-[11px] font-semibold flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
+                  isPreviewingIntro
+                    ? 'bg-cyan-500/30 border border-cyan-400 text-cyan-100 shadow-[0_0_12px_rgba(6,182,212,0.5)]'
+                    : 'border border-cyan-500/35 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-200'
+                }`}
+                title={
+                  isPreviewingIntro
+                    ? 'Stop Intro Preview'
+                    : 'Preview 2.5-Second Brand Intro Overlay'
+                }
+              >
+                <Sparkles className="w-3 h-3 shrink-0" />
+                <span>{isPreviewingIntro ? 'Stop Intro' : 'Preview Intro'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleTogglePreviewOutro}
+                className={`px-2 py-1 rounded text-[11px] font-semibold flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
+                  isPreviewingOutro
+                    ? 'bg-red-500/30 border border-red-500 text-red-200 shadow-[0_0_12px_rgba(239,68,68,0.5)]'
+                    : 'border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200'
+                }`}
+                title={
+                  isPreviewingOutro
+                    ? 'Stop Outro Preview'
+                    : 'Preview 5-Second Animated Outro End-Screen'
+                }
+              >
+                <Bell className="w-3 h-3 shrink-0" />
+                <span>{isPreviewingOutro ? 'Stop Outro' : 'Preview Outro'}</span>
+              </button>
+            </div>
+          </div>
+
+          <TransportBar
+            hasAudio={hasAudio}
+            isPlaying={isPlaying}
+            isExporting={isExporting}
+            exportProgress={exportProgress}
+            currentTime={currentTime}
+            duration={duration}
+            volume={volume}
+            onTogglePlay={handleTogglePlay}
+            onSeek={handleSeek}
+            onVolumeChange={handleVolumeChange}
+            onDownloadVideo={handleDownloadVideo}
+            onCancelExport={handleCancelExport}
+          />
+        </section>
+
         <StudioSidebar
           isOpen={sidebarOpen}
           settings={settings}
@@ -2043,231 +2446,6 @@ export default function App() {
           onUpdateSettings={handleUpdateSettings}
           onOpenAiModal={handleOpenAiModal}
         />
-
-        {/* Center/Right Live Canvas Stage + Transport */}
-        <main
-          className="order-1 lg:order-2 flex-1 min-w-0 lg:min-h-0 flex flex-col bg-[#05070C] relative"
-          onDragOver={handleStageDragOver}
-          onDragLeave={handleStageDragLeave}
-          onDrop={handleStageDrop}
-        >
-          {/* Status Toast Banner */}
-          {statusBanner && (
-            <div className="absolute top-4 left-1/2 -translate-x-1/2 z-30 max-w-md w-[90%]">
-              <div
-                className={`px-4 py-2.5 rounded-lg border backdrop-blur-md shadow-xl flex items-center gap-2.5 text-xs font-medium ${
-                  statusBanner.type === 'error'
-                    ? 'bg-red-950/90 border-red-500/40 text-red-100'
-                    : 'bg-emerald-950/90 border-emerald-500/40 text-emerald-100'
-                }`}
-              >
-                {statusBanner.type === 'error' ? (
-                  <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
-                ) : (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                )}
-                <span className="flex-1">{statusBanner.message}</span>
-              </div>
-            </div>
-          )}
-
-          {/* Live 60fps Canvas Viewport */}
-          <div className="h-[52vh] min-h-[280px] lg:h-auto lg:flex-1 lg:min-h-0 p-4 lg:p-6 flex items-center justify-center relative overflow-hidden">
-            <div className="relative w-full h-full flex items-center justify-center">
-              <canvas
-                ref={canvasRef}
-                width={settings.aspectRatio === '16:9' ? 1920 : 1080}
-                height={settings.aspectRatio === '16:9' ? 1080 : 1920}
-                className={`max-w-full max-h-full w-auto h-auto rounded-xl border shadow-[0_0_60px_rgba(0,0,0,0.85)] bg-[#07090F] block transition-colors ${
-                  isDraggingFile ? 'border-[#00F0FF]' : 'border-white/10'
-                }`}
-              />
-
-              {/* Quick-Start One-Step Upload Overlay */}
-              {!hasAudio && (
-                <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-10 pointer-events-auto flex flex-col items-center gap-2.5 px-5 py-4 rounded-xl bg-[#0A0E18]/90 backdrop-blur-md border border-white/15 shadow-2xl max-w-[92%]">
-                  <p className="text-xs text-slate-300 text-center">
-                    Drop or upload your MP3 / MP4 — extracts audio only &amp; auto-renders custom Shiva visuals
-                  </p>
-                  <div className="flex flex-wrap items-center justify-center gap-3">
-                    <input
-                      ref={audioInputQuickRef}
-                      type="file"
-                      accept=".mp3,.wav,.ogg,.m4a,.aac,.flac,.mp4,.mov,.webm,.mkv,audio/*,video/*"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        e.target.value = '';
-                        if (file) void handleAudioUpload(file);
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (audioInputQuickRef.current) {
-                          audioInputQuickRef.current.value = '';
-                        }
-                        audioInputQuickRef.current?.click();
-                      }}
-                      className="px-4 py-2 rounded-lg bg-[#00F0FF] hover:bg-[#52F6FF] text-xs font-semibold text-[#04070E] flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
-                    >
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>Upload MP4 / Audio</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => void handlePlayDemoBeat()}
-                      className="px-4 py-2 rounded-lg bg-[#FF6B00] hover:bg-[#FF8124] text-xs font-semibold text-white flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
-                    >
-                      <Flame className="w-3.5 h-3.5" />
-                      <span>Play Demo Tandav Beat</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Quick 1,200 Shiva Artworks Switcher Bar */}
-          <div className="shrink-0 px-4 py-2 bg-[#080C16] border-t border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-[#FF8C38] shrink-0">🔱 Active Shiva Art:</span>
-              <span className="text-white font-medium truncate">
-                {activeVaultArtwork
-                  ? `${activeVaultArtwork.meta.name} (${activeVaultArtwork.meta.hasDarkBg ? 'Black-BG Screen' : 'Full Frame'})`
-                  : activeArtwork
-                    ? `${activeArtwork.code} · ${activeArtwork.title} (${activeArtwork.subtitle})`
-                    : 'Meditating Golden Silhouette Shiva'}
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={activeArtwork?.archetype.id || ''}
-                onChange={(e) => handleSelectArchetype1200(e.target.value)}
-                className="px-2.5 py-1 rounded-md bg-[#0A0E18] border border-white/15 text-[11px] text-white focus:outline-none focus:border-[#00F0FF] cursor-pointer"
-                aria-label="Select Shiva Archetype"
-              >
-                {SHIVA_1200_ENGINE.archetypes.map((arch) => (
-                  <option key={arch.id} value={arch.id}>
-                    {arch.name}
-                  </option>
-                ))}
-              </select>
-
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={handlePrev1200Artwork}
-                  className="px-2 py-1 rounded border border-white/15 bg-white/[0.05] hover:bg-white/[0.1] text-[11px] text-slate-200 transition-colors cursor-pointer"
-                  title="Previous Artwork"
-                >
-                  Prev
-                </button>
-                <button
-                  type="button"
-                  onClick={handleNext1200Artwork}
-                  className="px-2 py-1 rounded border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-medium text-white transition-colors cursor-pointer"
-                  title="Next Artwork"
-                >
-                  Next
-                </button>
-                <button
-                  type="button"
-                  onClick={handlePickUniqueArtwork}
-                  className="px-2.5 py-1 rounded bg-[#FF6B00]/20 hover:bg-[#FF6B00]/35 border border-[#FF6B00]/45 text-[11px] font-semibold text-orange-100 flex items-center gap-1 transition-colors whitespace-nowrap cursor-pointer"
-                  title="Shuffle 1,200 Artworks"
-                >
-                  <Flame className="w-3 h-3 text-[#FF8C38]" />
-                  <span>Shuffle (1,200)</span>
-                </button>
-
-                <div className="h-4 w-px bg-white/15 mx-0.5 hidden sm:block" />
-
-                {/* Intro & Outro Toggles + Previews */}
-                <button
-                  type="button"
-                  onClick={handleToggleEnableIntro}
-                  className={`px-2 py-1 rounded text-[11px] font-medium flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
-                    enableIntro
-                      ? 'bg-cyan-500/20 border border-cyan-400/50 text-cyan-200'
-                      : 'bg-white/[0.04] border border-white/15 text-slate-400 hover:text-slate-200'
-                  }`}
-                  title="Enable or disable 2.5s Brand Intro Overlay"
-                >
-                  <span>{enableIntro ? '✓' : '○'}</span>
-                  <span>Intro (2.5s)</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleToggleEnableOutro}
-                  className={`px-2 py-1 rounded text-[11px] font-medium flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
-                    enableOutro
-                      ? 'bg-amber-500/20 border border-amber-400/50 text-amber-200'
-                      : 'bg-white/[0.04] border border-white/15 text-slate-400 hover:text-slate-200'
-                  }`}
-                  title="Enable or disable 5s Animated Outro End-Screen"
-                >
-                  <span>{enableOutro ? '✓' : '○'}</span>
-                  <span>Outro (5s)</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleTogglePreviewIntro}
-                  className={`px-2 py-1 rounded text-[11px] font-semibold flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
-                    isPreviewingIntro
-                      ? 'bg-cyan-500/30 border border-cyan-400 text-cyan-100 shadow-[0_0_12px_rgba(6,182,212,0.5)]'
-                      : 'border border-cyan-500/35 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-200'
-                  }`}
-                  title={
-                    isPreviewingIntro
-                      ? 'Stop Intro Preview'
-                      : 'Preview 2.5-Second Brand Intro Overlay'
-                  }
-                >
-                  <span>🔱</span>
-                  <span>{isPreviewingIntro ? 'Stop Intro' : 'Preview Intro'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleTogglePreviewOutro}
-                  className={`px-2 py-1 rounded text-[11px] font-semibold flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
-                    isPreviewingOutro
-                      ? 'bg-red-500/30 border border-red-500 text-red-200 shadow-[0_0_12px_rgba(239,68,68,0.5)]'
-                      : 'border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200'
-                  }`}
-                  title={
-                    isPreviewingOutro
-                      ? 'Stop Outro Preview'
-                      : 'Preview 5-Second Animated Outro End-Screen'
-                  }
-                >
-                  <span>🔔</span>
-                  <span>{isPreviewingOutro ? 'Stop Outro' : 'Preview Outro'}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <TransportBar
-            hasAudio={hasAudio}
-            isPlaying={isPlaying}
-            isExporting={isExporting}
-            exportProgress={exportProgress}
-            currentTime={currentTime}
-            duration={duration}
-            volume={volume}
-            onTogglePlay={handleTogglePlay}
-            onSeek={handleSeek}
-            onVolumeChange={handleVolumeChange}
-            onDownloadVideo={handleDownloadVideo}
-            onCancelExport={handleCancelExport}
-          />
-        </main>
 
         <YouTubeStudioPanel
           isOpen={rightPanelOpen}

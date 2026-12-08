@@ -13,6 +13,11 @@
  * - Pulsing YouTube Subscribe Pill: "🔔 SUBSCRIBE"
  */
 
+import {
+  drawVectorBellIcon,
+  drawVectorTrishulIcon,
+} from './canvasVectorSymbols';
+
 export const OUTRO_DURATION_SEC = 5.0;
 
 export interface OutroRenderOptions {
@@ -193,8 +198,13 @@ export function renderShivaOutroFrame(
   chantGrad.addColorStop(1, '#EA580C');
   ctx.fillStyle = chantGrad;
 
-  const chantText = '🔱 HAR HAR MAHADEV 🔱';
-  ctx.fillText(chantText, cx, chantY, width * 0.92);
+  const chantText = 'HAR HAR MAHADEV';
+  const chantW = Math.min(width * 0.74, ctx.measureText(chantText).width);
+  ctx.fillText(chantText, cx, chantY, width * 0.74);
+  const trishulSize = Math.max(22, Math.round(chantSize * 0.85));
+  const trishulOffset = chantW * 0.5 + trishulSize * 0.85;
+  drawVectorTrishulIcon(ctx, cx - trishulOffset, chantY, trishulSize, '#FBBF24');
+  drawVectorTrishulIcon(ctx, cx + trishulOffset, chantY, trishulSize, '#FBBF24');
   ctx.restore();
 
   // d) Official Footer Subtitle
@@ -332,10 +342,13 @@ function drawSubscribePill(
 
   const pillFont = Math.round(minDim * 0.030); // ~22px on 720p
   ctx.font = `800 ${pillFont}px "Plus Jakarta Sans", system-ui, sans-serif`;
-  const text = '🔔   SUBSCRIBE';
+  const text = 'SUBSCRIBE';
   const metrics = ctx.measureText(text);
+  const bellSize = Math.max(16, Math.round(pillFont * 0.95));
+  const gap = Math.round(bellSize * 0.55);
   const padX = Math.round(minDim * 0.038);
-  const pillW = metrics.width + padX * 2;
+  const contentW = bellSize + gap + metrics.width;
+  const pillW = contentW + padX * 2;
   const pillH = Math.round(minDim * 0.062);
   const radius = pillH * 0.5;
 
@@ -360,13 +373,16 @@ function drawSubscribePill(
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  // White Bold Pill text
+  // Vector Golden Bell icon + White Bold Pill text
+  const bellCx = -contentW * 0.5 + bellSize * 0.5;
+  drawVectorBellIcon(ctx, bellCx, 0, bellSize, '#FDE68A');
+
   ctx.fillStyle = '#FFFFFF';
-  ctx.textAlign = 'center';
+  ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
   ctx.shadowBlur = 8;
-  ctx.fillText(text, 0, 1);
+  ctx.fillText(text, -contentW * 0.5 + bellSize + gap, 1);
 
   ctx.restore();
 }

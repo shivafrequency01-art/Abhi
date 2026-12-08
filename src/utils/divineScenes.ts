@@ -775,16 +775,21 @@ function drawCosmicOmMandala(
     ctx.restore();
   }
 
-  // Glowing central ॐ symbol pulsing with synth/vocal mid frequencies
-  const omSize = Math.round(minDim * (0.14 + m.mid * 0.035 + bassForce * 0.02));
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = `700 ${omSize}px Georgia, "Noto Sans Devanagari", serif`;
+  // Glowing central Sacred Crescent & Bindu pulsing with synth/vocal mid frequencies
+  const crestSize = minDim * (0.13 + m.mid * 0.03 + bassForce * 0.02);
+  ctx.save();
   ctx.shadowColor = '#C084FC';
   ctx.shadowBlur = 18 * Math.max(0.5, glow);
-  ctx.fillStyle = `rgba(245, 232, 255, ${0.65 + m.mid * 0.35})`;
-  ctx.fillText('ॐ', cx, cy + minDim * 0.008);
-  ctx.shadowBlur = 0;
+  ctx.fillStyle = `rgba(245, 232, 255, ${0.7 + m.mid * 0.3})`;
+  ctx.beginPath();
+  ctx.arc(cx, cy + crestSize * 0.08, crestSize * 0.48, 0.18 * Math.PI, 0.82 * Math.PI);
+  ctx.arc(cx, cy - crestSize * 0.02, crestSize * 0.41, 0.82 * Math.PI, 0.18 * Math.PI, true);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(cx, cy - crestSize * 0.2, crestSize * 0.14, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 
   ctx.restore();
 }

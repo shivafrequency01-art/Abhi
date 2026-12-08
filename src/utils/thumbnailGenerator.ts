@@ -12,6 +12,12 @@ import {
 } from '../types/studio';
 import { DIVINE_SCENES } from './divineScenes';
 import { COSMIC_BACKDROP_GRADIENTS } from './visualDnaEngine';
+import { SHIVA_1200_ENGINE } from './shiva1200Engine';
+import {
+  drawVectorSacredCrest,
+  drawVectorTrishulIcon,
+  stripCanvasUnsafeEmojis,
+} from './canvasVectorSymbols';
 
 export interface GenerateShivaThumbnailOptions {
   mainTopic: string;
@@ -382,11 +388,7 @@ function drawProceduralSacredBackdrop(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#FFF9E8';
-    ctx.font = '800 54px "Cinzel", "Noto Sans Devanagari", serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('ॐ', 0, -78);
+    drawVectorSacredCrest(ctx, 0, -78, 56, palette.glowPrimary, '#FFF9E8');
   } else if (resolvedEmblem === 'chandrashekhar-moon') {
     ctx.fillStyle = '#FFF9E8';
     ctx.beginPath();
@@ -396,22 +398,14 @@ function drawProceduralSacredBackdrop(
     ctx.beginPath();
     ctx.arc(24, -22, 56, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = palette.glowSecondary;
-    ctx.font = '800 58px "Cinzel", "Noto Sans Devanagari", serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('ॐ', 4, 48);
+    drawVectorSacredCrest(ctx, 4, 48, 56, palette.glowPrimary, palette.glowSecondary);
   } else if (resolvedEmblem === 'nataraja-fire') {
     ctx.strokeStyle = palette.glowPrimary;
     ctx.lineWidth = 8;
     ctx.beginPath();
     ctx.arc(0, 0, 92, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.fillStyle = '#FFF9E8';
-    ctx.font = '800 104px "Cinzel", "Noto Sans Devanagari", serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('ॐ', 0, 6);
+    drawVectorSacredCrest(ctx, 0, 2, 108, palette.glowPrimary, '#FFF9E8');
   } else if (resolvedEmblem === 'vasuki-kundalini') {
     ctx.strokeStyle = palette.glowSecondary;
     ctx.lineWidth = 6;
@@ -435,11 +429,7 @@ function drawProceduralSacredBackdrop(
     ctx.arc(0, -86, 10, 0, Math.PI * 2);
     ctx.fill();
   } else {
-    ctx.fillStyle = '#FFF9E8';
-    ctx.font = '800 132px "Cinzel", "Noto Sans Devanagari", serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('ॐ', 0, 8);
+    drawVectorSacredCrest(ctx, 0, 4, 136, palette.glowPrimary, '#FFF9E8');
   }
 
   ctx.restore();
@@ -550,12 +540,12 @@ export async function generateShivaThumbnail(
       ? (window as Window & { SHIVA_ASSET_PACK?: ShivaAssetPackEngine }).SHIVA_ASSET_PACK ?? null
       : null);
 
-  const globalArtworkStudio =
-    artworkStudio ??
-    (typeof window !== 'undefined'
+  const windowArtworkStudio =
+    typeof window !== 'undefined'
       ? (window as Window & { SHIVA_ARTWORK_STUDIO?: ShivaArtworkStudioEngine })
           .SHIVA_ARTWORK_STUDIO ?? null
-      : null);
+      : null;
+  const globalArtworkStudio = artworkStudio ?? windowArtworkStudio ?? SHIVA_1200_ENGINE;
 
   const cleanTopic = (mainTopic || 'MAHAKAL KA RAUDRA ROOP').trim();
 
@@ -629,6 +619,15 @@ export async function generateShivaThumbnail(
     }
     drawCoverImage(ctx, vaultArtwork.image, THUMB_WIDTH, THUMB_HEIGHT);
     ctx.restore();
+  } else if (globalArtworkStudio && activeArtwork) {
+    globalArtworkStudio.renderArtworkToCanvas(
+      ctx,
+      THUMB_WIDTH,
+      THUMB_HEIGHT,
+      activeArtwork,
+      { bass: 0.85, mid: 0.65, treble: 0.72 },
+      2.4 + variantSeed * 1.1
+    );
   } else if (customBgImage && customBgImage.complete && customBgImage.naturalWidth > 0) {
     drawCoverImage(ctx, customBgImage, THUMB_WIDTH, THUMB_HEIGHT);
 
@@ -645,15 +644,6 @@ export async function generateShivaThumbnail(
     glow.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, THUMB_WIDTH, THUMB_HEIGHT);
-  } else if (globalArtworkStudio && activeArtwork) {
-    globalArtworkStudio.renderArtworkToCanvas(
-      ctx,
-      THUMB_WIDTH,
-      THUMB_HEIGHT,
-      activeArtwork,
-      { bass: 0.85, mid: 0.65, treble: 0.72 },
-      2.4 + variantSeed * 1.1
-    );
   } else if (globalPack) {
     const matched = globalPack.matchAssetForSong(cleanTopic, detectedStyle);
     const activeSelection: ShivaAssetSelection = assetSelection ?? {
@@ -705,13 +695,15 @@ export async function generateShivaThumbnail(
   ctx.lineWidth = 4;
   ctx.strokeRect(2, 2, THUMB_WIDTH - 4, THUMB_HEIGHT - 4);
 
-  // 2. Top-Left Brand Watermark ("🔱 SHIVA FREQUENCY")
+  // 2. Top-Left Brand Watermark ("SHIVA FREQUENCY" with vector Trishul accent)
   ctx.save();
-  const brandText = '🔱 SHIVA FREQUENCY';
+  const brandText = 'SHIVA FREQUENCY';
   ctx.font = '800 32px "Cinzel", "Plus Jakarta Sans", sans-serif';
   const brandMetrics = ctx.measureText(brandText);
-  const brandPadX = 26;
-  const brandBoxW = brandMetrics.width + brandPadX * 2;
+  const trishulSize = 26;
+  const trishulGap = 14;
+  const brandPadX = 24;
+  const brandBoxW = brandMetrics.width + trishulSize + trishulGap + brandPadX * 2;
   const brandBoxH = 60;
   const brandX = 52;
   const brandY = 40;
@@ -723,6 +715,14 @@ export async function generateShivaThumbnail(
   ctx.strokeStyle = '#F59E0B';
   ctx.stroke();
 
+  drawVectorTrishulIcon(
+    ctx,
+    brandX + brandPadX + trishulSize * 0.5,
+    brandY + brandBoxH * 0.5,
+    trishulSize,
+    '#FBBF24'
+  );
+
   const brandGrad = ctx.createLinearGradient(brandX, brandY, brandX + brandBoxW, brandY);
   brandGrad.addColorStop(0, '#FDE68A');
   brandGrad.addColorStop(0.5, '#FFFFFF');
@@ -732,7 +732,11 @@ export async function generateShivaThumbnail(
   ctx.textBaseline = 'middle';
   ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
   ctx.shadowBlur = 14;
-  ctx.fillText(brandText, brandX + brandPadX, brandY + brandBoxH * 0.52);
+  ctx.fillText(
+    brandText,
+    brandX + brandPadX + trishulSize + trishulGap,
+    brandY + brandBoxH * 0.52
+  );
   ctx.restore();
 
   // Top-Right Official Visualizer Badge
@@ -757,7 +761,7 @@ export async function generateShivaThumbnail(
   ctx.restore();
 
   // 3. Bold High-CTR Main Topic Typography (Lower-Left / Lower-Center Third)
-  const displayTitle = cleanTopic.toUpperCase();
+  const displayTitle = (stripCanvasUnsafeEmojis(cleanTopic) || 'MAHAKAL KA RAUDRA ROOP').toUpperCase();
   const maxTextWidth = THUMB_WIDTH - 120;
   let fontSize = 80;
   if (displayTitle.length > 36) {

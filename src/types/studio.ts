@@ -271,6 +271,9 @@ export interface StudioSettings {
   enableWarpTunnel: boolean;
   enableChromaticDrop: boolean;
   enableReactiveFrame: boolean;
+  enableCameraShake?: boolean;
+  enableMandalaOverlay?: boolean;
+  enableExtraParticles?: boolean;
 }
 
 export type ShivaMusicStyle =

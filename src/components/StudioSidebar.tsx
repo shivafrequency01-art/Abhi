@@ -166,8 +166,8 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
     if (!isOpen) return null;
 
     return (
-      <aside className="order-2 lg:order-1 w-full lg:w-[296px] xl:w-[316px] shrink-0 border-t lg:border-t-0 lg:border-r border-white/10 bg-[#0A0E18]/80 backdrop-blur-xl flex flex-col lg:h-full lg:min-h-0 lg:overflow-y-auto studio-scroll">
-        <div className="p-5 space-y-6">
+      <aside className="order-3 lg:order-none lg:col-start-1 lg:row-start-1 lg:row-span-2 w-full max-w-full lg:w-[296px] xl:w-[316px] shrink-0 border-t lg:border-t-0 lg:border-r border-white/10 bg-[#0A0E18]/80 backdrop-blur-xl flex flex-col lg:h-full lg:min-h-0 lg:overflow-y-auto studio-scroll">
+        <div className="p-4 sm:p-5 space-y-6">
           {/* AI Auto-Setup Button */}
           <button
             type="button"
@@ -1056,25 +1056,31 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
             </div>
           </section>
 
-          {/* Next-Level FX Toggles */}
+          {/* Optional Visual FX Toggles (OFF by default in clean Auto Mode) */}
           <section className="space-y-2 pt-4 border-t border-white/10">
-            <h2 className="text-xs font-semibold text-slate-300 tracking-wide">
-              Cinematic Visual FX
-            </h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xs font-semibold text-slate-300 tracking-wide">
+                Optional Visual FX
+              </h2>
+              <span className="text-[10px] text-slate-400">Clean Auto by default</span>
+            </div>
             <div className="grid grid-cols-2 gap-1.5">
               {[
                 { key: 'enableWarpTunnel' as const, label: '3D Warp Tunnel' },
                 { key: 'enableGodRays' as const, label: 'God Rays' },
                 { key: 'enableChromaticDrop' as const, label: 'Bass Drop Pulse' },
                 { key: 'enableReactiveFrame' as const, label: 'Reactive Frame' },
+                { key: 'enableMandalaOverlay' as const, label: 'Mandala Overlay' },
+                { key: 'enableCameraShake' as const, label: 'Camera Shake' },
+                { key: 'enableExtraParticles' as const, label: 'Extra Particles' },
               ].map((fx) => {
-                const active = settings[fx.key];
+                const active = Boolean(settings[fx.key]);
                 return (
                   <button
                     key={fx.key}
                     type="button"
                     onClick={() => onUpdateSettings({ [fx.key]: !active })}
-                    className={`px-3 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`px-2.5 py-2 rounded-lg text-[11px] font-medium border transition-colors whitespace-nowrap cursor-pointer ${
                       active
                         ? 'bg-[#00F0FF]/12 border-[#00F0FF]/45 text-[#00F0FF]'
                         : 'bg-white/[0.02] border-white/10 text-slate-400 hover:text-slate-200'
@@ -1154,7 +1160,12 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(
                 max={2.0}
                 step={0.05}
                 value={settings.particleDensity}
-                onChange={(e) => onUpdateSettings({ particleDensity: Number(e.target.value) })}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    particleDensity: Number(e.target.value),
+                    enableExtraParticles: true,
+                  })
+                }
                 className="studio-slider studio-slider-cyan w-full"
               />
             </div>
