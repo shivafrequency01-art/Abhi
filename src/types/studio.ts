@@ -318,9 +318,16 @@ export type BatchScheduleInterval = '1d' | '2d' | '12h';
 export type BatchQueueItemStatus =
   | 'pending'
   | 'rendering'
+  | 'ready'
   | 'uploading'
   | 'scheduled'
   | 'error';
+
+export interface BatchQueueSeo {
+  title: string;
+  description: string;
+  tags: string[];
+}
 
 export interface BatchQueueItem {
   id: string;
@@ -328,11 +335,21 @@ export interface BatchQueueItem {
   fileName: string;
   fileSizeBytes: number;
   mainTopic: string;
+  detectedStyle: ShivaMusicStyle;
+  artworkId: string | null;
+  vaultArtworkId: string | null;
+  visualSettings: StudioSettings;
+  assetPackSelection: ShivaAssetSelection | null;
   scheduledAt: number; // Unix ms
   status: BatchQueueItemStatus;
   progress: number;
   stageLabel?: string;
   errorMessage?: string;
+  renderedVideoBlob: Blob | null;
+  renderedVideoFilename?: string;
+  thumbnailBlob: Blob | null;
+  thumbnailPreviewUrl?: string | null;
+  seo?: BatchQueueSeo | null;
   videoId?: string;
   studioUrl?: string;
   watchUrl?: string;
@@ -340,14 +357,10 @@ export interface BatchQueueItem {
 
 export interface BatchPreparedItemResult {
   videoBlob: Blob;
-  videoBlobUrl: string;
   filename: string;
   thumbnailBlob: Blob;
-  seo: {
-    title: string;
-    description: string;
-    tags: string[];
-  };
-  detectedStyle: ShivaMusicStyle;
+  thumbnailPreviewUrl: string;
+  seo: BatchQueueSeo;
 }
+
 
